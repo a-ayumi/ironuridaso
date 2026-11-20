@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.tmp/
+coverage/
+*.log
+.env*
+.DS_Store
+Thumbs.db
+docs/kit/
+ai_core/

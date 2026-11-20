@@ -1,0 +1,41 @@
+{
+  "name": "ironuridaso",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "graph:check": "depcruise src --config .dependency-cruiser.cjs",
+    "graph:build": "node tools/harness/build-graph.cjs",
+    "graph:impact": "node tools/harness/graph-impact.cjs",
+    "build": "tsc --noEmit && vite build",
+    "build:verify": "vite build --outDir .tmp/verify-dist",
+    "preview": "vite preview",
+    "verify:security": "node tools/harness/security-check.cjs",
+    "verify:errors": "node tools/harness/console-errors.cjs .tmp/verify-dist",
+    "verify:smoke": "node tools/harness/smoke.cjs .tmp/verify-dist 120",
+    "verify:save": "node tools/harness/run-save-reload.cjs .tmp/verify-dist",
+    "verify:capture": "node tools/harness/capture.cjs .tmp/verify-dist .tmp/captures baseline",
+    "verify:fast": "npm run verify:security && npm run typecheck && npm run lint && npm run graph:check && npm run test",
+    "verify:all": "npm run verify:fast && npm run graph:build && npm run build && npm run build:verify && npm run verify:errors && npm run verify:smoke && npm run verify:save && npm run verify:capture"
+  },
+  "dependencies": {
+    "three": "^0.187.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.8",
+    "@types/node": "^26.6.6",
+    "@types/three": "^0.187.0",
+    "dependency-cruiser": "^18.8.0",
+    "playwright": "^1.65.1",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
+  }
+}

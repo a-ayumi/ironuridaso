@@ -1,0 +1,32 @@
+/* デザインシステムトークン定義（カラー・余白・角丸・タイポグラフィ） */
+:root {
+  --color-bg: hsl(212 30% 13%);
+  --color-surface: hsl(214 26% 18%);
+  --color-surface-glass: hsla(214, 28%, 14%, 0.84);
+  --color-surface-elevated: hsla(214, 26%, 22%, 0.92);
+  --color-border: hsla(210, 28%, 72%, 0.22);
+  --color-text: hsl(42 30% 94%);
+  --color-text-muted: hsl(210 18% 74%);
+  --color-accent: hsl(34 86% 62%);
+  --color-accent-hover: hsl(34 92% 68%);
+  --color-accent-text: hsl(212 36% 12%);
+  --color-ok: hsl(146 58% 54%);
+  --color-warn: hsl(18 84% 62%);
+
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 18px;
+  --space-xl: 24px;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  --font-sans:
+    "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+  --shadow-panel: 0 10px 28px hsla(215, 40%, 6%, 0.45);
+}
