@@ -10,7 +10,21 @@ import { getUsedIqPoints, getUsedStatPoints, LEAGUES } from './progression';
 export const QualitySchema = z.enum(['high', 'low']);
 export const TeamSchema = z.enum(['white', 'black']);
 export const ControlModeSchema = z.enum(['manual', 'spectate']);
-export const StageIdSchema = z.enum(['small', 'large']);
+export const BattleModeSchema = z.enum(['turf', 'maze']);
+export const StageIdSchema = z.enum([
+  'small',
+  'bridge',
+  'islands',
+  'large',
+  'maze',
+]);
+export const ShotPatternSchema = z.enum([
+  'standard',
+  'spread',
+  'burst',
+  'sniper',
+  'lob',
+]);
 export const SimSpeedSchema = z.union([
   z.literal(1),
   z.literal(2),
@@ -75,6 +89,7 @@ const gearField = z
 export const MemberBuildSchema = z.object({
   id: z.enum(['w1', 'w2']),
   name: z.string().min(1).max(24),
+  shotPattern: ShotPatternSchema,
   statPointsCap: z
     .number()
     .int()
@@ -150,6 +165,8 @@ export const SaveDataSchema = z
   .object({
     version: z.literal(SAVE_VERSION),
     stageId: StageIdSchema,
+    battleMode: BattleModeSchema.optional(),
+    soundEnabled: z.boolean().optional(),
     seed: z.number().int().min(0).max(0xffffffff),
     rngState: z.number().int().min(0).max(0xffffffff),
     elapsedSec: z.number().finite().min(0),
@@ -206,7 +223,6 @@ export const SaveDataSchema = z
       }
     }
 
-    // キャリア育成ポイント上限および整合性の厳格検証
     const [m0, m1] = data.career.members;
     if (m0.id !== 'w1' || m1.id !== 'w2') {
       ctx.addIssue({
@@ -252,7 +268,7 @@ export type ParseSaveResult =
   | { ok: false; error: string };
 
 /**
- * 読み込んだセーブデータを信用せず、ステージ・育成ポイント上限を Zod で厳格検証する。
+ * 読み込んだセーブデータを信用せず、ステージ・ショットパターン・育成ポイント上限を Zod で厳格検証する。
  */
 export function parseSaveData(raw: unknown): ParseSaveResult {
   const result = SaveDataSchema.safeParse(raw);

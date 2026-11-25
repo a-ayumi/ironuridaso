@@ -1,5 +1,6 @@
 import {
   PROGRESSION_CONFIG,
+  type ShotPatternId,
   type StageId,
   type TeamId,
 } from '../config/constants';
@@ -83,6 +84,7 @@ export interface PromptRule {
 export interface MemberBuild {
   readonly id: MemberId;
   name: string;
+  shotPattern: ShotPatternId;
   statPointsCap: number;
   stats: AgentStats;
   iqPointsCap: number;
@@ -107,6 +109,7 @@ export interface AgentProfile {
   readonly id: string;
   readonly name: string;
   readonly team: TeamId;
+  readonly shotPattern: ShotPatternId;
   readonly stats: AgentStats;
   readonly intel: IntelParams;
   readonly gear: GearLevels;
@@ -137,6 +140,7 @@ export interface LeagueDefinition {
   readonly stageId: StageId;
   readonly enemyTeamName: string;
   readonly enemyStyleDesc: string;
+  readonly enemyShotPatterns: readonly [ShotPatternId, ShotPatternId];
   readonly winCredits: number;
   readonly winResearchPts: number;
   readonly idleCrPerMin: number;
@@ -345,7 +349,7 @@ const INTEL_PRESET_WEIGHTS: Record<IntelPresetId, readonly IntelKey[]> = {
 };
 
 /**
- * D〜S 5段階リーグ定義（各 4 勝で昇格）。
+ * D〜S 5段階リーグ定義（各 4 勝で昇格・全 5 ステージ＆5 種ショット多様化）。
  */
 export const LEAGUES: readonly LeagueDefinition[] = [
   {
@@ -354,14 +358,21 @@ export const LEAGUES: readonly LeagueDefinition[] = [
     name: 'D ルーキー',
     stageId: 'small',
     enemyTeamName: 'ルーキー黒隊',
-    enemyStyleDesc: '標準的な基礎能力と入門レベルのAI知性を持つチーム',
+    enemyStyleDesc: '標準連射を使う入門チーム（陣取り・小 16x16）',
+    enemyShotPatterns: ['standard', 'standard'],
     winCredits: 120,
     winResearchPts: 20,
     idleCrPerMin: 6,
     enemyStatLevel: 2,
+    enemyStats: {
+      paintPower: 1,
+      mobility: 2,
+      inkEfficiency: 1,
+      combat: 2,
+    },
     enemyGearLevel: 1,
     enemyIntel: {
-      clusterScan: 2,
+      clusterScan: 1,
       highGroundFocus: 1,
       flankStealth: 1,
       inkDiscipline: 1,
@@ -376,9 +387,10 @@ export const LEAGUES: readonly LeagueDefinition[] = [
     index: 1,
     rank: 'C',
     name: 'C ブロンズ',
-    stageId: 'small',
+    stageId: 'bridge',
     enemyTeamName: 'ブロンズ塗師団',
-    enemyStyleDesc: '密集エリア探索と終盤塗りを重視する塗り特化型',
+    enemyStyleDesc: '3方向拡散＋標準連射で中央橋を制圧する塗り特化型',
+    enemyShotPatterns: ['spread', 'standard'],
     winCredits: 200,
     winResearchPts: 32,
     idleCrPerMin: 12,
@@ -408,9 +420,10 @@ export const LEAGUES: readonly LeagueDefinition[] = [
     index: 2,
     rank: 'B',
     name: 'B シルバー',
-    stageId: 'large',
-    enemyTeamName: 'シルバー影部隊',
-    enemyStyleDesc: '潜伏高速移動と側面奇襲で撃破を狙う遊撃型',
+    stageId: 'maze',
+    enemyTeamName: 'シルバー迷宮走者',
+    enemyStyleDesc: '3点バースト＋拡散で迷路ゴールへ突撃するレース特化型',
+    enemyShotPatterns: ['burst', 'spread'],
     winCredits: 320,
     winResearchPts: 48,
     idleCrPerMin: 22,
@@ -435,9 +448,10 @@ export const LEAGUES: readonly LeagueDefinition[] = [
     index: 3,
     rank: 'A',
     name: 'A ゴールド',
-    stageId: 'large',
-    enemyTeamName: 'ゴールド要塞隊',
-    enemyStyleDesc: '中央 6x6 高台の制圧と精密射撃を両立する陣地型',
+    stageId: 'islands',
+    enemyTeamName: 'ゴールド狙撃隊',
+    enemyStyleDesc: '4島高台からロング狙撃と3点バーストで迎撃する陣地型',
+    enemyShotPatterns: ['sniper', 'burst'],
     winCredits: 480,
     winResearchPts: 70,
     idleCrPerMin: 38,
@@ -464,7 +478,8 @@ export const LEAGUES: readonly LeagueDefinition[] = [
     name: 'S マスター',
     stageId: 'large',
     enemyTeamName: 'マスター黒騎士',
-    enemyStyleDesc: '高水準の8知性と3枠フル連携プロンプトを駆使する頂点チーム',
+    enemyStyleDesc: '狙撃＋曲射ボムと3枠フル連携プロンプトを駆使する頂点チーム',
+    enemyShotPatterns: ['sniper', 'lob'],
     winCredits: 720,
     winResearchPts: 100,
     idleCrPerMin: 65,
@@ -501,12 +516,14 @@ export function getLeagueDefinition(leagueIndex: number): LeagueDefinition {
 function createDefaultMember(
   id: MemberId,
   name: string,
+  shotPattern: ShotPatternId,
   primaryCondition: PromptCondition,
   primaryAction: PromptAction,
 ): MemberBuild {
   return {
     id,
     name,
+    shotPattern,
     statPointsCap: PROGRESSION_CONFIG.initialStatCap,
     stats: {
       paintPower: 2,
@@ -551,8 +568,14 @@ export function createInitialCareer(nowMs: number = Date.now()): CareerState {
     totalWins: 0,
     lastSavedAtMs: safeNow,
     members: [
-      createDefaultMember('w1', 'W-1', 'endgame_20s', 'paint_unpainted'),
-      createDefaultMember('w2', 'W-2', 'losing_turf', 'split_flank'),
+      createDefaultMember(
+        'w1',
+        'W-1',
+        'standard',
+        'endgame_20s',
+        'paint_unpainted',
+      ),
+      createDefaultMember('w2', 'W-2', 'spread', 'losing_turf', 'split_flank'),
     ],
   };
 }
@@ -561,6 +584,7 @@ export function cloneCareer(career: CareerState): CareerState {
   const cloneMember = (m: MemberBuild): MemberBuild => ({
     id: m.id,
     name: m.name,
+    shotPattern: m.shotPattern,
     statPointsCap: m.statPointsCap,
     stats: { ...m.stats },
     iqPointsCap: m.iqPointsCap,
@@ -608,6 +632,17 @@ export function getUsedIqPoints(member: MemberBuild): number {
     member.intel.teamSpread +
     member.intel.endgameRush
   );
+}
+
+export function setMemberShotPattern(
+  career: CareerState,
+  memberId: MemberId,
+  pattern: ShotPatternId,
+): boolean {
+  const member = findMember(career, memberId);
+  if (!member) return false;
+  member.shotPattern = pattern;
+  return true;
 }
 
 export function adjustMemberStat(
@@ -715,7 +750,6 @@ export function applyIntelPreset(
     return true;
   }
 
-  // 特化型は上位 4 項目へ厚め、残りを下位へバランス配分する
   const weights = [3, 3, 2, 2, 1, 1, 1, 1];
   let guard = 0;
   while (remaining > 0 && guard < 120) {
@@ -909,7 +943,7 @@ export function computeEffectiveParams(
 ): EffectiveUnitParams {
   const { stats, gear, intel } = profile;
   const paintRadiusMult =
-    0.88 + stats.paintPower * 0.055 + (gear.monitor - 1) * 0.02;
+    0.95 + stats.paintPower * 0.055 + (gear.monitor - 1) * 0.02;
   const mobilityMult =
     0.88 + stats.mobility * 0.048 + (gear.keyboard - 1) * 0.02;
   const inkEfficiencyMult =
@@ -918,7 +952,6 @@ export function computeEffectiveParams(
   const fireRateMult = 0.92 + stats.combat * 0.025 + (gear.mouse - 1) * 0.022;
   const shotRangeMult =
     0.94 + stats.paintPower * 0.02 + (gear.monitor - 1) * 0.018;
-  // 知性 aimLead とマウスレベルが低いほど射撃拡散が大きくなる
   const aimNorm = Math.min(1, (intel.aimLead + (gear.mouse - 1) * 0.25) / 10);
   const aimScatterRad = 0.24 - aimNorm * 0.19;
 
@@ -943,6 +976,7 @@ export function buildTeamProfilesFromCareer(
     id: member.id,
     name: member.name,
     team: 'white',
+    shotPattern: member.shotPattern,
     stats: { ...member.stats },
     intel: { ...member.intel },
     gear: { ...member.gear },
@@ -965,10 +999,15 @@ export function buildLeagueEnemyProfiles(
   const s = league.enemyStatLevel;
   const g = league.enemyGearLevel;
 
-  const makeEnemy = (id: string, name: string): AgentProfile => ({
+  const makeEnemy = (
+    id: string,
+    name: string,
+    shotPattern: ShotPatternId,
+  ): AgentProfile => ({
     id,
     name,
     team: 'black',
+    shotPattern,
     stats: league.enemyStats
       ? { ...league.enemyStats }
       : {
@@ -987,5 +1026,8 @@ export function buildLeagueEnemyProfiles(
     prompts: league.enemyPrompts.map((p) => ({ ...p })),
   });
 
-  return [makeEnemy('b1', 'B-1'), makeEnemy('b2', 'B-2')];
+  return [
+    makeEnemy('b1', 'B-1', league.enemyShotPatterns[0]),
+    makeEnemy('b2', 'B-2', league.enemyShotPatterns[1]),
+  ];
 }

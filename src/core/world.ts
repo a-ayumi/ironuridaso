@@ -1,10 +1,13 @@
 import {
   BATTLE_CONFIG,
+  type BattleMode,
   type ControlMode,
   DEFAULT_STAGE_ID,
   PROGRESSION_CONFIG,
   type QualityLevel,
   SAVE_VERSION,
+  SHOT_PATTERNS,
+  type ShotPatternId,
   type SimSpeed,
   STAGE_PRESETS,
   type StageId,
@@ -53,6 +56,7 @@ import {
   resetMemberIntel,
   resetMemberStats,
   type StatKey,
+  setMemberShotPattern,
   setPromptRule,
   upgradeGear,
 } from './progression';
@@ -96,6 +100,30 @@ export interface ProjectileSnapshot {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  readonly pattern: ShotPatternId;
+  readonly radius: number;
+}
+
+export type FxEventKind =
+  | 'shot'
+  | 'splash'
+  | 'ko'
+  | 'swim_ripple'
+  | 'goal'
+  | 'countdown'
+  | 'finish'
+  | 'promote';
+
+export interface FxEvent {
+  readonly id: number;
+  readonly kind: FxEventKind;
+  readonly team?: TeamId;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly radius?: number;
+  readonly pattern?: ShotPatternId;
+  readonly timeSec: number;
 }
 
 export interface CommentaryEvent {
@@ -105,8 +133,12 @@ export interface CommentaryEvent {
   readonly kind: 'start' | 'ko' | 'lead' | 'endgame' | 'finish';
 }
 
+export type MatchClearReason = 'turf_score' | 'maze_goal' | 'maze_distance';
+
 export interface MatchResult {
   readonly winner: TeamId | 'draw';
+  readonly clearReason: MatchClearReason;
+  readonly mazeWinnerName: string | null;
   readonly whiteRatio: number;
   readonly blackRatio: number;
   readonly rewardCredits: number;
@@ -121,7 +153,9 @@ export interface MatchResult {
 export interface QuickMatchEntry {
   readonly seed: number;
   readonly stageId: StageId;
+  readonly battleMode: BattleMode;
   readonly winner: TeamId | 'draw';
+  readonly clearReason: MatchClearReason;
   readonly whiteRatio: number;
   readonly blackRatio: number;
   readonly rewardCredits: number;
@@ -153,6 +187,7 @@ export interface BenchmarkReport {
   readonly avgBlackRatio: number;
   readonly avgKOs: number;
   readonly stageId: StageId;
+  readonly battleMode: BattleMode;
   readonly leagueIndex: number;
   readonly leagueName: string;
 }
@@ -160,6 +195,7 @@ export interface BenchmarkReport {
 export interface WorldMetrics {
   readonly seed: number;
   readonly stageId: StageId;
+  readonly battleMode: BattleMode;
   readonly gridWidth: number;
   readonly gridHeight: number;
   readonly matchDurationSec: number;
@@ -176,6 +212,9 @@ export interface WorldMetrics {
   readonly blackRatio: number;
   readonly whiteCount: number;
   readonly blackCount: number;
+  readonly goalDistanceWhite: number | null;
+  readonly goalDistanceBlack: number | null;
+  readonly mazeWinnerName: string | null;
   readonly totalKOs: number;
   readonly matchCount: number;
   readonly wins: number;
@@ -220,6 +259,11 @@ interface InternalUnit {
   alive: boolean;
   respawnTimer: number;
   fireCooldown: number;
+  burstRemaining: number;
+  burstTimer: number;
+  burstAimX: number;
+  burstAimZ: number;
+  swimRippleTimer: number;
   timeSinceDamage: number;
   kills: number;
   deaths: number;
@@ -230,6 +274,9 @@ interface InternalProjectile {
   readonly id: number;
   readonly ownerId: string;
   readonly team: TeamId;
+  readonly pattern: ShotPatternId;
+  readonly radius: number;
+  readonly arcHeight: number;
   x: number;
   y: number;
   z: number;
@@ -242,13 +289,14 @@ interface InternalProjectile {
 }
 
 const MAX_COMMENTARY_LOG = 24;
+const MAX_FX_EVENTS = 120;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
 /**
- * 描画エンジン・DOMに依存しない純粋 TypeScript の 2 vs 2 陣取りバトル＋育成リーグ核。
+ * 描画エンジン・DOM・音声に依存しない純粋 TypeScript の 2 vs 2 陣取り＆迷路レースバトル核。
  * 固定歩幅 fixedDt（1/30秒）でサブステップ実行し、通常実行と早送りの結果を完全一致させる。
  */
 export class GameWorld {
@@ -257,6 +305,7 @@ export class GameWorld {
   stageId: StageId;
   controlMode: ControlMode = 'manual';
   simSpeed: SimSpeed = 1;
+  soundEnabled = true;
   rng: Prng;
   readonly sceneGraph: StateGraph<SceneState, SceneEvent>;
   readonly actorGraph: StateGraph<ActorAiState, ActorAiEvent>;
@@ -267,8 +316,10 @@ export class GameWorld {
   private units: InternalUnit[] = [];
   private projectiles: InternalProjectile[] = [];
   private commentary: CommentaryEvent[] = [];
+  private fxEvents: FxEvent[] = [];
   private nextProjectileId = 1;
   private nextCommentaryId = 1;
+  private nextFxEventId = 1;
   private paintVersion = 1;
   private elapsedSec = 0;
   private stepCount = 0;
@@ -276,9 +327,11 @@ export class GameWorld {
 
   private totalKOs = 0;
   private matchResult: MatchResult | null = null;
+  private mazeWinnerName: string | null = null;
   private currentLeader: TeamId | null = null;
   private lastLeadEventSec = -10;
   private endgameAnnounced = false;
+  private lastCountdownSec = 11;
   private quickMatchNonce = 0;
 
   private playerInput: UnitCommand = {
@@ -368,6 +421,11 @@ export class GameWorld {
         alive: true,
         respawnTimer: 0,
         fireCooldown: 0,
+        burstRemaining: 0,
+        burstTimer: 0,
+        burstAimX: (this.arena.width - 1) * 0.5,
+        burstAimZ: (this.arena.height - 1) * 0.5,
+        swimRippleTimer: 0,
         timeSinceDamage: 10,
         kills: 0,
         deaths: 0,
@@ -377,6 +435,7 @@ export class GameWorld {
 
     this.projectiles = [];
     this.commentary = [];
+    this.fxEvents = [];
     this.nextProjectileId = 1;
     this.nextCommentaryId = 1;
     this.paintVersion += 1;
@@ -384,9 +443,11 @@ export class GameWorld {
     this.stepCount = 0;
     this.substepAccumulator = 0;
     this.matchResult = null;
+    this.mazeWinnerName = null;
     this.currentLeader = null;
     this.lastLeadEventSec = -10;
     this.endgameAnnounced = false;
+    this.lastCountdownSec = 11;
     this.playerInput = {
       moveX: 0,
       moveZ: 0,
@@ -413,15 +474,16 @@ export class GameWorld {
     this.customRoster = profiles ? [...profiles] : null;
   }
 
-  /**
-   * ステージを切り替えて新しい試合状態へ初期化する。
-   */
   setStage(stageId: StageId): void {
     this.resetMatch(this.seed, stageId);
   }
 
   getStageId(): StageId {
     return this.stageId;
+  }
+
+  getBattleMode(): BattleMode {
+    return this.arena.battleMode;
   }
 
   getMatchDurationSec(): number {
@@ -439,6 +501,10 @@ export class GameWorld {
   applyCareerMutation(fn: (career: CareerState) => void): CareerState {
     fn(this.career);
     return this.getCareer();
+  }
+
+  setShotPattern(memberId: MemberId, pattern: ShotPatternId): boolean {
+    return setMemberShotPattern(this.career, memberId, pattern);
   }
 
   adjustStat(memberId: MemberId, key: StatKey, delta: number): boolean {
@@ -560,7 +626,9 @@ export class GameWorld {
       results.push({
         seed: matchSeed,
         stageId: league.stageId,
+        battleMode: STAGE_PRESETS[league.stageId].mode,
         winner: outcome.winner,
+        clearReason: outcome.clearReason,
         whiteRatio: outcome.whiteRatio,
         blackRatio: outcome.blackRatio,
         rewardCredits: applied.rewardCredits,
@@ -606,10 +674,11 @@ export class GameWorld {
   start(): boolean {
     const changed = this.sceneGraph.send('START');
     if (changed && this.commentary.length === 0) {
-      this.pushCommentary(
-        'start',
-        `試合開始！ ${this.getMatchDurationSec()}秒間の陣取りバトル！`,
-      );
+      const modeText =
+        this.arena.battleMode === 'maze'
+          ? `迷路レース開始！ 中央ゴールへ先着せよ（制限 ${this.getMatchDurationSec()}秒）`
+          : `試合開始！ ${this.getMatchDurationSec()}秒間の陣取りバトル！`;
+      this.pushCommentary('start', modeText);
     }
     return changed;
   }
@@ -632,6 +701,10 @@ export class GameWorld {
 
   setSimSpeed(speed: SimSpeed): void {
     this.simSpeed = speed;
+  }
+
+  setSoundEnabled(enabled: boolean): void {
+    this.soundEnabled = Boolean(enabled);
   }
 
   setPlayerInput(cmd: UnitCommand): void {
@@ -716,6 +789,18 @@ export class GameWorld {
       this.pushCommentary('endgame', '残り15秒！ ラストスパート！');
     }
 
+    // 残り 10 秒カウントダウンイベント（各秒 1 回）
+    const ceilRem = Math.ceil(remainingSec);
+    if (ceilRem >= 1 && ceilRem <= 10 && ceilRem < this.lastCountdownSec) {
+      this.lastCountdownSec = ceilRem;
+      this.pushFxEvent({
+        kind: 'countdown',
+        x: (this.arena.width - 1) * 0.5,
+        y: 1.5,
+        z: (this.arena.height - 1) * 0.5,
+      });
+    }
+
     // 1. 全ユニットのスナップショットと盤面サマリーを構築して AI コマンドを決定
     const aiCtx = this.computeBattleAiContext();
     const unitViews: AiUnitView[] = this.units.map((u) => this.toAiView(u));
@@ -751,12 +836,37 @@ export class GameWorld {
     // 4. インク弾の飛翔・軌跡塗装・着弾・命中判定を処理
     this.updateProjectiles(dt);
 
-    // 5. リード逆転の実況ログ判定
-    this.checkLeadChange();
+    // 5. 迷路レースのゴール到達チェック
+    if (this.arena.battleMode === 'maze' && this.arena.goalPoint) {
+      const goal = this.arena.goalPoint;
+      for (const unit of this.units) {
+        if (!unit.alive) continue;
+        const d = Math.hypot(unit.x - goal.x, unit.z - goal.z);
+        if (d <= BATTLE_CONFIG.mazeGoalRadius) {
+          this.mazeWinnerName = unit.name;
+          const goalCell = getArenaCell(this.arena, goal.x, goal.z);
+          this.pushFxEvent({
+            kind: 'goal',
+            team: unit.team,
+            x: goal.x,
+            y: (goalCell ? goalCell.height : 2) * 0.45 + 0.6,
+            z: goal.z,
+            radius: 1.6,
+          });
+          this.finishMatch(unit.team, 'maze_goal', unit.name);
+          return;
+        }
+      }
+    }
 
-    // 6. 規定試合時間到達で試合終了
+    // 6. リード逆転の実況ログ判定（陣取りモード）
+    if (this.arena.battleMode === 'turf') {
+      this.checkLeadChange();
+    }
+
+    // 7. 規定試合時間到達で試合終了
     if (this.stepCount >= this.getMaxMatchSteps()) {
-      this.finishMatch();
+      this.finishMatchByTimeout();
     }
   }
 
@@ -804,6 +914,7 @@ export class GameWorld {
     if (!unit.alive) {
       unit.vx = 0;
       unit.vz = 0;
+      unit.burstRemaining = 0;
       unit.respawnTimer = Math.max(0, unit.respawnTimer - dt);
       if (unit.respawnTimer <= 0) {
         unit.alive = true;
@@ -811,6 +922,7 @@ export class GameWorld {
         unit.ink = unit.maxInk;
         unit.swimming = false;
         unit.fireCooldown = 0;
+        unit.burstRemaining = 0;
         unit.timeSinceDamage = 10;
         unit.x = unit.spawnPoint.x;
         unit.z = unit.spawnPoint.z;
@@ -833,6 +945,7 @@ export class GameWorld {
 
     unit.fireCooldown = Math.max(0, unit.fireCooldown - dt);
     unit.timeSinceDamage += dt;
+    unit.swimRippleTimer = Math.max(0, unit.swimRippleTimer - dt);
 
     const surfaceBefore = this.getUnitSurface(unit);
     unit.swimming = cmd.swim && surfaceBefore.onOwnInk;
@@ -844,7 +957,6 @@ export class GameWorld {
         : BATTLE_CONFIG.moveSpeedNormal;
     const speed = baseSpeed * unit.effective.mobilityMult;
 
-    // 移動入力の正規化と軸分離スライド移動
     let mx = cmd.moveX;
     let mz = cmd.moveZ;
     const mLen = Math.hypot(mx, mz);
@@ -864,23 +976,58 @@ export class GameWorld {
     unit.vx = (unit.x - prevX) / dt;
     unit.vz = (unit.z - prevZ) / dt;
 
-    // 移動後の足元を再評価して潜伏状態を確定
     const surfaceAfter = this.getUnitSurface(unit);
     unit.swimming = cmd.swim && surfaceAfter.onOwnInk;
 
-    // 射撃処理
-    const inkCost =
-      BATTLE_CONFIG.inkCostPerShot /
-      Math.max(0.5, unit.effective.inkEfficiencyMult);
+    // 潜伏波紋 FxEvent（一定間隔で発行）
+    if (unit.swimming && surfaceAfter.onOwnInk && unit.swimRippleTimer <= 0) {
+      unit.swimRippleTimer = 0.34;
+      this.pushFxEvent({
+        kind: 'swim_ripple',
+        team: unit.team,
+        x: unit.x,
+        y: surfaceAfter.height * 0.45 + 0.42,
+        z: unit.z,
+        radius: 0.55,
+      });
+    }
+
+    // 進行中の 3 点バースト後続弾処理
     let firedThisStep = false;
+    if (unit.burstRemaining > 0) {
+      if (unit.swimming) {
+        unit.burstRemaining = 0;
+      } else {
+        unit.burstTimer -= dt;
+        if (unit.burstTimer <= 0) {
+          const patternCfg = SHOT_PATTERNS[unit.profile.shotPattern];
+          this.spawnShotVolley(
+            unit,
+            unit.burstAimX,
+            unit.burstAimZ,
+            patternCfg.id,
+          );
+          unit.burstRemaining -= 1;
+          unit.burstTimer = patternCfg.burstIntervalSec;
+          firedThisStep = true;
+        }
+      }
+    }
+
+    // 新規射撃トリガー
+    const patternCfg = SHOT_PATTERNS[unit.profile.shotPattern];
+    const inkCost =
+      (BATTLE_CONFIG.inkCostPerShot * patternCfg.inkCostMul) /
+      Math.max(0.5, unit.effective.inkEfficiencyMult);
 
     if (
       cmd.fire &&
       !unit.swimming &&
       unit.fireCooldown <= 0 &&
+      unit.burstRemaining === 0 &&
       unit.ink >= inkCost
     ) {
-      this.fireProjectile(unit, cmd.aimX, cmd.aimZ, inkCost);
+      this.triggerShotPattern(unit, cmd.aimX, cmd.aimZ, inkCost);
       firedThisStep = true;
     }
 
@@ -951,37 +1098,17 @@ export class GameWorld {
     }
   }
 
-  private fireProjectile(
+  private triggerShotPattern(
     unit: InternalUnit,
     aimX: number,
     aimZ: number,
     inkCost: number,
   ): void {
+    const patternCfg = SHOT_PATTERNS[unit.profile.shotPattern];
     unit.ink = Math.max(0, unit.ink - inkCost);
     unit.fireCooldown =
-      BATTLE_CONFIG.fireCooldownSec /
+      (BATTLE_CONFIG.fireCooldownSec * patternCfg.cooldownMul) /
       Math.max(0.5, unit.effective.fireRateMult);
-
-    let dx = aimX - unit.x;
-    let dz = aimZ - unit.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist < 0.08) {
-      dx = Math.sin(unit.yaw);
-      dz = Math.cos(unit.yaw);
-    } else {
-      dx /= dist;
-      dz /= dist;
-    }
-    unit.yaw = Math.atan2(dx, dz);
-
-    // 手動操作時は一定の小拡散、AI時は aimLead・マウスに応じた決定論的拡散
-    const isManualPlayer = unit.isPlayerSlot && this.controlMode === 'manual';
-    const scatterRad = isManualPlayer ? 0.08 : unit.effective.aimScatterRad;
-    const spread = (this.rng.next() - 0.5) * scatterRad;
-    const cosS = Math.cos(spread);
-    const sinS = Math.sin(spread);
-    const dirX = dx * cosS - dz * sinS;
-    const dirZ = dx * sinS + dz * cosS;
 
     // 足元セルを塗って敵インクからの脱出性を確保
     const footChanged = paintCircle(
@@ -996,27 +1123,101 @@ export class GameWorld {
       this.paintVersion += 1;
     }
 
-    const rangeJitter = 0.88 + this.rng.next() * 0.22;
+    this.spawnShotVolley(unit, aimX, aimZ, patternCfg.id);
+
+    if (patternCfg.burstCount > 1) {
+      unit.burstRemaining = patternCfg.burstCount - 1;
+      unit.burstTimer = patternCfg.burstIntervalSec;
+      unit.burstAimX = aimX;
+      unit.burstAimZ = aimZ;
+    }
+  }
+
+  private spawnShotVolley(
+    unit: InternalUnit,
+    aimX: number,
+    aimZ: number,
+    patternId: ShotPatternId,
+  ): void {
+    const patternCfg = SHOT_PATTERNS[patternId];
+    let dx = aimX - unit.x;
+    let dz = aimZ - unit.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.08) {
+      dx = Math.sin(unit.yaw);
+      dz = Math.cos(unit.yaw);
+    } else {
+      dx /= dist;
+      dz /= dist;
+    }
+    unit.yaw = Math.atan2(dx, dz);
+
+    const isManualPlayer = unit.isPlayerSlot && this.controlMode === 'manual';
+    const scatterRad = isManualPlayer ? 0.08 : unit.effective.aimScatterRad;
     const startCell = getArenaCell(
       this.arena,
       Math.round(unit.x),
       Math.round(unit.z),
     );
+    const startY = (startCell ? startCell.height : 1) * 0.45 + 0.85;
 
-    this.projectiles.push({
-      id: this.nextProjectileId++,
-      ownerId: unit.id,
+    const pellets = patternCfg.pellets;
+    for (let p = 0; p < pellets; p++) {
+      const fanOffset =
+        pellets > 1
+          ? ((p / (pellets - 1)) * 2 - 1) * patternCfg.spreadAngle
+          : 0;
+      const jitter =
+        (this.rng.next() - 0.5) *
+        (scatterRad + (pellets === 1 ? patternCfg.spreadAngle : 0));
+      const angleDelta = fanOffset + jitter;
+      const cosA = Math.cos(angleDelta);
+      const sinA = Math.sin(angleDelta);
+      const dirX = dx * cosA - dz * sinA;
+      const dirZ = dx * sinA + dz * cosA;
+
+      const rangeJitter = 0.9 + this.rng.next() * 0.18;
+      const shotSpeed = BATTLE_CONFIG.shotSpeed * patternCfg.speedMul;
+      const maxRange =
+        BATTLE_CONFIG.shotRange *
+        patternCfg.rangeMul *
+        unit.effective.shotRangeMult *
+        rangeJitter;
+
+      this.projectiles.push({
+        id: this.nextProjectileId++,
+        ownerId: unit.id,
+        team: unit.team,
+        pattern: patternId,
+        radius: patternCfg.radius,
+        arcHeight: patternCfg.arcHeight,
+        x: unit.x + dirX * 0.35,
+        y: startY,
+        z: unit.z + dirZ * 0.35,
+        vx: dirX * shotSpeed,
+        vz: dirZ * shotSpeed,
+        distTraveled: 0,
+        maxRange,
+        damage:
+          BATTLE_CONFIG.shotDamage *
+          patternCfg.damageMul *
+          unit.effective.damageMult,
+        splashRadius: Math.min(
+          2.35,
+          BATTLE_CONFIG.splashRadius *
+            patternCfg.splashMul *
+            unit.effective.paintRadiusMult,
+        ),
+      });
+    }
+
+    this.pushFxEvent({
+      kind: 'shot',
       team: unit.team,
-      x: unit.x + dirX * 0.35,
-      y: (startCell ? startCell.height : 1) * 0.5 + 0.45,
-      z: unit.z + dirZ * 0.35,
-      vx: dirX * BATTLE_CONFIG.shotSpeed,
-      vz: dirZ * BATTLE_CONFIG.shotSpeed,
-      distTraveled: 0,
-      maxRange:
-        BATTLE_CONFIG.shotRange * unit.effective.shotRangeMult * rangeJitter,
-      damage: BATTLE_CONFIG.shotDamage * unit.effective.damageMult,
-      splashRadius: BATTLE_CONFIG.splashRadius * unit.effective.paintRadiusMult,
+      x: unit.x,
+      y: startY,
+      z: unit.z,
+      pattern: patternId,
     });
   }
 
@@ -1036,34 +1237,51 @@ export class GameWorld {
       const gz = Math.round(proj.z);
       const cell = getArenaCell(this.arena, gx, gz);
 
-      // アリーナ外へ出たら消滅
       if (!cell) {
         continue;
       }
 
-      // 遮蔽壁に衝突したら直前位置へ飛沫塗装して消滅
-      if (!cell.walkable) {
+      const progress = clamp(
+        proj.distTraveled / Math.max(0.1, proj.maxRange),
+        0,
+        1,
+      );
+      const isLobHigh = proj.arcHeight > 0 && progress > 0.1 && progress < 0.88;
+
+      // 遮蔽壁への衝突判定（lob の高放物線飛行中は壁を越える！）
+      if (!cell.walkable && !isLobHigh) {
         this.applySplash(
           proj.ownerId,
           prevX,
           prevZ,
           proj.splashRadius * 0.75,
           proj.team,
+          proj.pattern,
         );
         continue;
       }
 
       // 放物線高度の更新
-      const progress = clamp(
-        proj.distTraveled / Math.max(0.1, proj.maxRange),
-        0,
-        1,
-      );
-      proj.y = cell.height * 0.5 + 0.3 + Math.sin(progress * Math.PI) * 0.65;
+      const baseHeight = (cell.walkable ? cell.height : 1) * 0.45 + 0.7;
+      proj.y =
+        baseHeight + Math.sin(progress * Math.PI) * (0.65 + proj.arcHeight);
 
-      // 飛翔中の直下マス塗装
+      // 飛翔中の直下マス塗装（sniper は中間点補間で途切れのない直線塗り）
       const ownPaint = teamToPaint(proj.team);
-      if (cell.paintable && cell.paint !== ownPaint) {
+      if (proj.pattern === 'sniper') {
+        const midCell = getArenaCell(
+          this.arena,
+          Math.round((prevX + proj.x) * 0.5),
+          Math.round((prevZ + proj.z) * 0.5),
+        );
+        if (midCell?.paintable && midCell.paint !== ownPaint) {
+          midCell.paint = ownPaint;
+          this.paintVersion += 1;
+          const shooter = this.findUnit(proj.ownerId);
+          if (shooter) shooter.paintedTiles += 1;
+        }
+      }
+      if (!isLobHigh && cell.paintable && cell.paint !== ownPaint) {
         cell.paint = ownPaint;
         this.paintVersion += 1;
         const shooter = this.findUnit(proj.ownerId);
@@ -1072,22 +1290,24 @@ export class GameWorld {
         }
       }
 
-      // 敵ユニットへの直撃判定
+      // 敵ユニットへの直撃判定（高空の lob 弾は着弾付近のみ命中）
       let hitEnemy = false;
-      for (const target of this.units) {
-        if (!target.alive || target.team === proj.team) continue;
-        const hitRadius = target.swimming ? 0.42 : 0.6;
-        if (Math.hypot(target.x - proj.x, target.z - proj.z) <= hitRadius) {
-          hitEnemy = true;
-          this.applyHit(proj, target);
-          break;
+      if (!isLobHigh) {
+        for (const target of this.units) {
+          if (!target.alive || target.team === proj.team) continue;
+          const hitRadius = (target.swimming ? 0.42 : 0.6) + proj.radius * 0.5;
+          if (Math.hypot(target.x - proj.x, target.z - proj.z) <= hitRadius) {
+            hitEnemy = true;
+            this.applyHit(proj, target);
+            break;
+          }
         }
       }
       if (hitEnemy) {
         continue;
       }
 
-      // 射程到達で着弾スプラッシュ
+      // 射程到達で着弾スプラッシュ（lob は着弾周囲の敵にも爆風ダメージ）
       if (proj.distTraveled >= proj.maxRange) {
         this.applySplash(
           proj.ownerId,
@@ -1095,7 +1315,19 @@ export class GameWorld {
           proj.z,
           proj.splashRadius,
           proj.team,
+          proj.pattern,
         );
+        if (proj.pattern === 'lob') {
+          const blastRadius = Math.min(1.45, proj.splashRadius * 0.75);
+          for (const target of this.units) {
+            if (!target.alive || target.team === proj.team) continue;
+            if (
+              Math.hypot(target.x - proj.x, target.z - proj.z) <= blastRadius
+            ) {
+              this.applyHit(proj, target);
+            }
+          }
+        }
         continue;
       }
 
@@ -1111,6 +1343,7 @@ export class GameWorld {
     cz: number,
     radius: number,
     team: TeamId,
+    pattern?: ShotPatternId,
   ): void {
     const changed = paintCircle(this.arena, cx, cz, radius, team);
     if (changed > 0) {
@@ -1120,6 +1353,16 @@ export class GameWorld {
         shooter.paintedTiles += changed;
       }
     }
+    const cell = getArenaCell(this.arena, Math.round(cx), Math.round(cz));
+    this.pushFxEvent({
+      kind: 'splash',
+      team,
+      x: cx,
+      y: (cell ? cell.height : 1) * 0.45 + 0.45,
+      z: cz,
+      radius,
+      pattern,
+    });
   }
 
   private applyHit(proj: InternalProjectile, target: InternalUnit): void {
@@ -1131,11 +1374,13 @@ export class GameWorld {
       target.z,
       proj.splashRadius,
       proj.team,
+      proj.pattern,
     );
 
     if (target.hp <= 0) {
       target.alive = false;
       target.swimming = false;
+      target.burstRemaining = 0;
       target.respawnTimer = BATTLE_CONFIG.respawnSec;
       target.deaths += 1;
       this.totalKOs += 1;
@@ -1144,14 +1389,27 @@ export class GameWorld {
       if (shooter) {
         shooter.kills += 1;
       }
-      // 撃破時の広範囲インク飛散
       this.applySplash(
         proj.ownerId,
         target.x,
         target.z,
         proj.splashRadius * 1.45,
         proj.team,
+        proj.pattern,
       );
+      const cell = getArenaCell(
+        this.arena,
+        Math.round(target.x),
+        Math.round(target.z),
+      );
+      this.pushFxEvent({
+        kind: 'ko',
+        team: proj.team,
+        x: target.x,
+        y: (cell ? cell.height : 1) * 0.45 + 0.8,
+        z: target.z,
+        radius: 1.4,
+      });
       const shooterLabel = shooter ? shooter.name : proj.team.toUpperCase();
       this.pushCommentary('ko', `${shooterLabel} が ${target.name} を撃破！`);
     }
@@ -1175,6 +1433,18 @@ export class GameWorld {
       this.lastLeadEventSec = this.elapsedSec;
     }
     this.currentLeader = leader;
+  }
+
+  private getTeamGoalDistance(team: TeamId): number | null {
+    const goal = this.arena.goalPoint;
+    if (!goal) return null;
+    let best = Number.POSITIVE_INFINITY;
+    for (const u of this.units) {
+      if (u.team !== team) continue;
+      const d = Math.hypot(u.x - goal.x, u.z - goal.z);
+      if (d < best) best = d;
+    }
+    return Number.isFinite(best) ? Number(best.toFixed(2)) : null;
   }
 
   private applyLeagueOutcome(winner: TeamId | 'draw'): {
@@ -1221,23 +1491,53 @@ export class GameWorld {
     };
   }
 
-  private finishMatch(): void {
+  private finishMatchByTimeout(): void {
     const stats = getPaintStats(this.arena);
+    if (this.arena.battleMode === 'maze' && this.arena.goalPoint) {
+      const dw = this.getTeamGoalDistance('white') ?? 999;
+      const db = this.getTeamGoalDistance('black') ?? 999;
+      let winner: TeamId | 'draw';
+      if (Math.abs(dw - db) > 0.05) {
+        winner = dw < db ? 'white' : 'black';
+      } else {
+        winner =
+          stats.whiteCount > stats.blackCount
+            ? 'white'
+            : stats.blackCount > stats.whiteCount
+              ? 'black'
+              : 'draw';
+      }
+      this.finishMatch(winner, 'maze_distance', null);
+      return;
+    }
+
     const winner: TeamId | 'draw' =
       stats.whiteCount > stats.blackCount
         ? 'white'
         : stats.blackCount > stats.whiteCount
           ? 'black'
           : 'draw';
+    this.finishMatch(winner, 'turf_score', null);
+  }
+
+  private finishMatch(
+    winner: TeamId | 'draw',
+    clearReason: MatchClearReason,
+    mazeWinnerName: string | null,
+  ): void {
+    const stats = getPaintStats(this.arena);
     const player = this.units[0];
     const playerKills = player ? player.kills : 0;
     const playerDeaths = player ? player.deaths : 0;
     const playerPainted = player ? player.paintedTiles : 0;
 
     const applied = this.applyLeagueOutcome(winner);
+    this.mazeWinnerName = mazeWinnerName;
 
     this.matchResult = {
       winner,
+      clearReason,
+      mazeWinnerName,
       whiteRatio: Number(stats.whiteRatio.toFixed(4)),
       blackRatio: Number(stats.blackRatio.toFixed(4)),
       rewardCredits: applied.rewardCredits,
@@ -1249,16 +1549,46 @@ export class GameWorld {
       playerPainted,
     };
 
-    const wPct = (stats.whiteRatio * 100).toFixed(1);
-    const bPct = (stats.blackRatio * 100).toFixed(1);
     const promoNote = applied.promoted ? ` ${applied.leagueName}へ昇格！` : '';
-    const resultText =
-      winner === 'white'
-        ? `試合終了！ 白チームの勝利！（${wPct}% vs ${bPct}%）${promoNote}`
-        : winner === 'black'
-          ? `試合終了！ 黒チームの勝利！（${wPct}% vs ${bPct}%）`
-          : `試合終了！ 引き分け！（${wPct}% vs ${bPct}%）`;
+    let resultText: string;
+    if (clearReason === 'maze_goal' && mazeWinnerName) {
+      const teamLabel = winner === 'white' ? '白チーム' : '黒チーム';
+      resultText = `迷路ゴール到達！ ${mazeWinnerName}（${teamLabel}）の勝利！${promoNote}`;
+    } else if (clearReason === 'maze_distance') {
+      const teamLabel =
+        winner === 'white'
+          ? '白チームの勝利'
+          : winner === 'black'
+            ? '黒チームの勝利'
+            : '引き分け';
+      resultText = `時間切れ！ ゴール最接近判定で${teamLabel}！${promoNote}`;
+    } else {
+      const wPct = (stats.whiteRatio * 100).toFixed(1);
+      const bPct = (stats.blackRatio * 100).toFixed(1);
+      resultText =
+        winner === 'white'
+          ? `試合終了！ 白チームの勝利！（${wPct}% vs ${bPct}%）${promoNote}`
+          : winner === 'black'
+            ? `試合終了！ 黒チームの勝利！（${wPct}% vs ${bPct}%）`
+            : `試合終了！ 引き分け！（${wPct}% vs ${bPct}%）`;
+    }
     this.pushCommentary('finish', resultText);
+    this.pushFxEvent({
+      kind: 'finish',
+      team: winner === 'draw' ? undefined : winner,
+      x: (this.arena.width - 1) * 0.5,
+      y: 1.5,
+      z: (this.arena.height - 1) * 0.5,
+    });
+    if (applied.promoted) {
+      this.pushFxEvent({
+        kind: 'promote',
+        team: 'white',
+        x: (this.arena.width - 1) * 0.5,
+        y: 2.0,
+        z: (this.arena.height - 1) * 0.5,
+      });
+    }
     this.sceneGraph.send('FINISH');
   }
 
@@ -1275,6 +1605,17 @@ export class GameWorld {
     });
     if (this.commentary.length > MAX_COMMENTARY_LOG) {
       this.commentary.shift();
+    }
+  }
+
+  private pushFxEvent(event: Omit<FxEvent, 'id' | 'timeSec'>): void {
+    this.fxEvents.push({
+      id: this.nextFxEventId++,
+      ...event,
+      timeSec: Number(this.elapsedSec.toFixed(3)),
+    });
+    if (this.fxEvents.length > MAX_FX_EVENTS) {
+      this.fxEvents.shift();
     }
   }
 
@@ -1317,7 +1658,16 @@ export class GameWorld {
       x: p.x,
       y: p.y,
       z: p.z,
+      pattern: p.pattern,
+      radius: p.radius,
     }));
+  }
+
+  getRecentFxEvents(afterId: number): readonly FxEvent[] {
+    if (this.fxEvents.length === 0) return [];
+    const last = this.fxEvents[this.fxEvents.length - 1];
+    if (!last || last.id <= afterId) return [];
+    return this.fxEvents.filter((e) => e.id > afterId);
   }
 
   getCommentary(): readonly CommentaryEvent[] {
@@ -1338,6 +1688,7 @@ export class GameWorld {
     return {
       seed: this.seed,
       stageId: this.stageId,
+      battleMode: this.arena.battleMode,
       gridWidth: this.arena.width,
       gridHeight: this.arena.height,
       matchDurationSec,
@@ -1354,6 +1705,9 @@ export class GameWorld {
       blackRatio: Number(stats.blackRatio.toFixed(4)),
       whiteCount: stats.whiteCount,
       blackCount: stats.blackCount,
+      goalDistanceWhite: this.getTeamGoalDistance('white'),
+      goalDistanceBlack: this.getTeamGoalDistance('black'),
+      mazeWinnerName: this.mazeWinnerName,
       totalKOs: this.totalKOs,
       matchCount: this.career.totalMatches,
       wins: this.career.totalWins,
@@ -1390,6 +1744,8 @@ export class GameWorld {
     return {
       version: SAVE_VERSION,
       stageId: this.stageId,
+      battleMode: this.arena.battleMode,
+      soundEnabled: this.soundEnabled,
       seed: this.seed,
       rngState: this.rng.getState(),
       elapsedSec: this.elapsedSec,
@@ -1428,6 +1784,9 @@ export class GameWorld {
     }
     const data = parsed.data;
     this.quality = data.quality;
+    if (data.soundEnabled !== undefined) {
+      this.soundEnabled = data.soundEnabled;
+    }
     this.career = cloneCareer(data.career);
     this.customRoster = null;
     this.resetMatch(data.seed, data.stageId);
@@ -1463,10 +1822,15 @@ export class GameWorld {
       unit.deaths = saved.deaths;
       unit.paintedTiles = saved.paintedTiles;
       unit.fireCooldown = 0;
+      unit.burstRemaining = 0;
     }
 
     this.projectiles = [];
     this.endgameAnnounced = this.getMatchDurationSec() - this.elapsedSec <= 15;
+    this.lastCountdownSec = Math.min(
+      11,
+      Math.ceil(Math.max(0, this.getMatchDurationSec() - this.elapsedSec)) + 1,
+    );
     this.sceneGraph.setStateUnsafe(data.scene);
 
     if (data.scene === 'gameover') {
@@ -1487,6 +1851,9 @@ export class GameWorld {
             : PROGRESSION_CONFIG.lossRewardRate;
       this.matchResult = {
         winner,
+        clearReason:
+          this.arena.battleMode === 'maze' ? 'maze_distance' : 'turf_score',
+        mazeWinnerName: null,
         whiteRatio: Number(stats.whiteRatio.toFixed(4)),
         blackRatio: Number(stats.blackRatio.toFixed(4)),
         rewardCredits: Math.round(league.winCredits * rate),
@@ -1511,6 +1878,7 @@ function runSingleHeadlessMatch(
   seed: number,
 ): {
   readonly winner: TeamId | 'draw';
+  readonly clearReason: MatchClearReason;
   readonly whiteRatio: number;
   readonly blackRatio: number;
   readonly totalKOs: number;
@@ -1524,6 +1892,7 @@ function runSingleHeadlessMatch(
   const metrics = sim.getMetrics();
   return {
     winner: metrics.matchResult?.winner ?? 'draw',
+    clearReason: metrics.matchResult?.clearReason ?? 'turf_score',
     whiteRatio: metrics.whiteRatio,
     blackRatio: metrics.blackRatio,
     totalKOs: metrics.totalKOs,
@@ -1578,6 +1947,7 @@ export function runHeadToHeadBenchmark(
     avgBlackRatio: Number((sumBlack / safeMatches).toFixed(4)),
     avgKOs: Number((sumKOs / safeMatches).toFixed(2)),
     stageId,
+    battleMode: STAGE_PRESETS[stageId].mode,
     leagueIndex: league.index,
     leagueName: league.name,
   };
