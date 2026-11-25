@@ -1,4 +1,4 @@
-import type { QualityLevel } from '../config/constants';
+import type { ControlMode, QualityLevel, StageId } from '../config/constants';
 import type { GameWorld, WorldMetrics } from '../core/world';
 import type { DioramaRenderer } from '../render/dioramaRenderer';
 
@@ -12,6 +12,10 @@ export interface GameDebugBridge {
   fastForward: (seconds: number) => void;
   setRenderEnabled: (enabled: boolean) => void;
   setQuality: (quality: QualityLevel) => void;
+  setControlMode: (mode: ControlMode) => void;
+  setSimSpeed: (speed: 1 | 2) => void;
+  setStage: (stageId: StageId) => void;
+  getCameraMode: () => 'tps' | 'overview';
   save: () => boolean;
   loadSaved: () => { ok: true } | { ok: false; error: string };
   exportGraphs: () => { scene: string; actorAi: string };
@@ -29,6 +33,9 @@ export interface DebugBridgeDeps {
   onSyncVisuals: () => void;
   onSetRenderEnabled: (enabled: boolean) => void;
   onSetQuality: (quality: QualityLevel) => void;
+  onSetControlMode: (mode: ControlMode) => void;
+  onSetSimSpeed: (speed: 1 | 2) => void;
+  onSetStage: (stageId: StageId) => void;
   onSave: () => boolean;
   onLoadSaved: () => { ok: true } | { ok: false; error: string };
 }
@@ -42,7 +49,7 @@ export function attachDebugBridge(deps: DebugBridgeDeps): GameDebugBridge {
     renderer: deps.renderer,
     state: () => deps.world.getMetrics(),
     seed: (nextSeed: number) => {
-      deps.world.reset(nextSeed, deps.world.quality);
+      deps.world.reset(nextSeed, deps.world.quality, deps.world.getStageId());
       deps.onSyncVisuals();
     },
     start: () => {
@@ -64,6 +71,16 @@ export function attachDebugBridge(deps: DebugBridgeDeps): GameDebugBridge {
     setQuality: (quality: QualityLevel) => {
       deps.onSetQuality(quality);
     },
+    setControlMode: (mode: ControlMode) => {
+      deps.onSetControlMode(mode);
+    },
+    setSimSpeed: (speed: 1 | 2) => {
+      deps.onSetSimSpeed(speed);
+    },
+    setStage: (stageId: StageId) => {
+      deps.onSetStage(stageId);
+    },
+    getCameraMode: () => deps.renderer.getActiveCameraMode(),
     save: () => deps.onSave(),
     loadSaved: () => deps.onLoadSaved(),
     exportGraphs: () => ({

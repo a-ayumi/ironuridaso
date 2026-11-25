@@ -1,23 +1,31 @@
 import './styles/main.css';
 import {
+  BATTLE_CONFIG,
+  type ControlMode,
   type QualityLevel,
   SAVE_KEY,
-  SIM_CONFIG,
+  STAGE_PRESETS,
+  type StageId,
   WORLD_CONFIG,
 } from './config/constants';
 import { GameWorld } from './core/world';
 import { attachDebugBridge } from './debug/debugBridge';
 import { DioramaRenderer } from './render/dioramaRenderer';
 import { HudController } from './ui/hud';
+import { InputController } from './ui/inputController';
 
-function parseBootOptions(search: string): {
+interface BootOptions {
   seed: number;
   quality: QualityLevel;
   autostart: boolean;
-} {
+  mode: ControlMode;
+  stage: StageId;
+}
+
+function parseBootOptions(search: string): BootOptions {
   const params = new URLSearchParams(search);
   const rawSeed = params.get('seed');
-  let seed: number = SIM_CONFIG.defaultSeed;
+  let seed: number = BATTLE_CONFIG.defaultSeed;
   if (rawSeed !== null) {
     const parsed = Number(rawSeed);
     if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 0xffffffff) {
@@ -28,7 +36,11 @@ function parseBootOptions(search: string): {
     params.get('quality') === 'low' ? 'low' : 'high';
   const autostartParam = params.get('autostart');
   const autostart = autostartParam === '1' || autostartParam === 'true';
-  return { seed, quality, autostart };
+  const modeParam = params.get('mode');
+  const mode: ControlMode = modeParam === 'spectate' ? 'spectate' : 'manual';
+  const stageParam = params.get('stage');
+  const stage: StageId = stageParam === 'small' ? 'small' : 'large';
+  return { seed, quality, autostart, mode, stage };
 }
 
 function readRawSave(): unknown | null {
@@ -48,7 +60,9 @@ function bootstrap(): void {
   }
 
   const opts = parseBootOptions(window.location.search);
-  const world = new GameWorld(opts.seed, opts.quality);
+  let currentSeed = opts.seed;
+  const world = new GameWorld(currentSeed, opts.quality, opts.stage);
+  world.setControlMode(opts.mode);
   if (opts.autostart) {
     world.start();
   }
@@ -88,6 +102,7 @@ function bootstrap(): void {
       hud.setHasSaved(false);
       return res;
     }
+    currentSeed = world.getMetrics().seed;
     renderer.setQuality(world.quality);
     syncVisuals();
     hud.showToast('セーブデータを復元しました');
@@ -97,46 +112,124 @@ function bootstrap(): void {
   const applyQuality = (quality: QualityLevel): void => {
     world.setQuality(quality);
     renderer.setQuality(quality);
-    hud.update(world.getMetrics());
+    syncVisuals();
+  };
+
+  const applyControlMode = (mode: ControlMode): void => {
+    world.setControlMode(mode);
+    syncVisuals();
+  };
+
+  const applySimSpeed = (speed: 1 | 2): void => {
+    world.setSimSpeed(speed);
+    syncVisuals();
+  };
+
+  const applyStage = (stageId: StageId, autoStart: boolean): void => {
+    world.setStage(stageId);
+    if (autoStart) {
+      world.start();
+    }
+    syncVisuals();
+  };
+
+  const startRematch = (): void => {
+    currentSeed = (currentSeed + 1) >>> 0;
+    world.resetMatch(currentSeed, world.getStageId());
+    world.start();
+    syncVisuals();
+    hud.showToast(`新しい試合を開始しました (seed: ${currentSeed})`);
   };
 
   const hud = new HudController(
     appEl,
     {
-      onStart: () => {
+      onStartManual: () => {
+        world.setControlMode('manual');
         world.start();
         syncVisuals();
+      },
+      onStartSpectate: () => {
+        world.setControlMode('spectate');
+        world.start();
+        syncVisuals();
+      },
+      onSelectStage: (stageId) => {
+        applyStage(stageId, false);
+      },
+      onToggleStage: () => {
+        const nextStage: StageId =
+          world.getStageId() === 'small' ? 'large' : 'small';
+        const wasTitle = world.sceneGraph.getState() === 'title';
+        applyStage(nextStage, !wasTitle);
+        hud.showToast(
+          `ステージを「${STAGE_PRESETS[nextStage].label}」に切替えました`,
+        );
       },
       onLoadSaved: () => {
         loadFromStorage();
       },
-      onTogglePause: () => {
-        if (world.sceneGraph.getState() === 'playing') {
-          world.pause();
-        } else if (world.sceneGraph.getState() === 'paused') {
-          world.resume();
-        }
-        hud.update(world.getMetrics());
+      onToggleControlMode: () => {
+        const nextMode: ControlMode =
+          world.getMetrics().controlMode === 'manual' ? 'spectate' : 'manual';
+        applyControlMode(nextMode);
+        hud.showToast(
+          nextMode === 'spectate'
+            ? 'AI観戦モード（俯瞰）に切替えました'
+            : '手動操作モード（TPS）に切替えました',
+        );
+      },
+      onToggleSimSpeed: () => {
+        const nextSpeed: 1 | 2 = world.getMetrics().simSpeed === 1 ? 2 : 1;
+        applySimSpeed(nextSpeed);
       },
       onToggleQuality: () => {
         applyQuality(world.quality === 'high' ? 'low' : 'high');
       },
+      onTogglePause: () => {
+        const state = world.sceneGraph.getState();
+        if (state === 'playing') {
+          world.pause();
+        } else if (state === 'paused') {
+          world.resume();
+        }
+        syncVisuals();
+      },
       onSave: () => {
         saveToStorage();
       },
-      onReset: () => {
-        world.reset(opts.seed, world.quality);
-        world.start();
-        syncVisuals();
-        hud.showToast('ワールドを初期化しました');
+      onRematch: () => {
+        startRematch();
       },
     },
     hasSavedInitial,
   );
 
+  const canvasEl =
+    appEl.querySelector<HTMLCanvasElement>('canvas.stage-canvas') ?? appEl;
+  const input = new InputController({
+    canvas: canvasEl,
+    touchContainer: hud.getTouchContainer(),
+    getTpsYaw: () => renderer.getTpsYaw(),
+    addTpsYaw: (deltaYaw) => {
+      renderer.setTpsYaw(renderer.getTpsYaw() + deltaYaw);
+    },
+    isManualPlaying: () => {
+      const m = world.getMetrics();
+      return m.sceneState === 'playing' && m.controlMode === 'manual';
+    },
+    onPointerLockChange: (locked) => {
+      hud.setPointerLocked(locked);
+    },
+  });
+
   const syncVisuals = (): void => {
+    const metrics = world.getMetrics();
+    input.setTouchVisible(
+      metrics.sceneState === 'playing' && metrics.controlMode === 'manual',
+    );
     renderer.sync(world);
-    hud.update(world.getMetrics());
+    hud.update(metrics, world.getCommentary());
     if (renderEnabled) {
       renderer.render();
     }
@@ -150,6 +243,12 @@ function bootstrap(): void {
       renderEnabled = enabled;
     },
     onSetQuality: applyQuality,
+    onSetControlMode: applyControlMode,
+    onSetSimSpeed: applySimSpeed,
+    onSetStage: (stageId) => {
+      const wasActive = world.sceneGraph.getState() === 'playing';
+      applyStage(stageId, wasActive);
+    },
     onSave: saveToStorage,
     onLoadSaved: loadFromStorage,
   });
@@ -204,9 +303,26 @@ function bootstrap(): void {
     const maxDt = WORLD_CONFIG.fixedDt * WORLD_CONFIG.maxSubstepsPerFrame;
     const clampedDt = Math.min(Math.max(0, rawDt), maxDt);
 
+    const beforeMetrics = world.getMetrics();
+    if (
+      beforeMetrics.sceneState === 'playing' &&
+      beforeMetrics.controlMode === 'manual'
+    ) {
+      input.stepYaw(clampedDt);
+      const cmd = input.getCommand(
+        beforeMetrics.playerUnit.x,
+        beforeMetrics.playerUnit.z,
+      );
+      world.setPlayerInput(cmd);
+    }
+
     world.update(clampedDt);
+    const metrics = world.getMetrics();
+    input.setTouchVisible(
+      metrics.sceneState === 'playing' && metrics.controlMode === 'manual',
+    );
     renderer.sync(world);
-    hud.update(world.getMetrics());
+    hud.update(metrics, world.getCommentary());
     if (renderEnabled) {
       renderer.render();
     }

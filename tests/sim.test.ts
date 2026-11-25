@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { WORLD_CONFIG } from '../src/config/constants';
+import { STAGE_PRESETS, type StageId } from '../src/config/constants';
 import {
-  analyzeReachability,
-  createDemoGrid,
-  findPath,
-} from '../src/core/navGraph';
+  createArenaByStage,
+  getArenaCell,
+  getPaintStats,
+  paintCircle,
+} from '../src/core/arenaMap';
 import { createRng } from '../src/core/prng';
 import { parseSaveData } from '../src/core/saveSchema';
 import { GAME_SCENE_DEFINITION, StateGraph } from '../src/core/stateMachine';
@@ -34,90 +35,182 @@ describe('StateGraph 遷移と図出力', () => {
     expect(graph.getState()).toBe('title');
     expect(graph.send('START')).toBe(true);
     expect(graph.getState()).toBe('playing');
+    expect(graph.send('FINISH')).toBe(true);
+    expect(graph.getState()).toBe('gameover');
 
     const mermaid = graph.toMermaid();
     expect(mermaid).toContain('stateDiagram-v2');
     expect(mermaid).toContain('title --> playing: START');
+    expect(mermaid).toContain('playing --> gameover: FINISH');
   });
 });
 
-describe('NavGrid 地形到達性と A* 探索', () => {
-  it('平らなのに行けない升目（flatCut）が 0 であり、全歩行可能セルへ到達できる', () => {
-    const grid = createDemoGrid(
-      WORLD_CONFIG.gridWidth,
-      WORLD_CONFIG.gridHeight,
-    );
-    const report = analyzeReachability(grid, grid.spawn);
-    expect(report.flatCutCount).toBe(0);
-    expect(report.reachableRatio).toBe(1);
-    expect(report.totalWalkable).toBeGreaterThan(80);
-  });
+describe('大小2ステージ（16x16 / 24x24）対称アリーナ到達率と塗り計算', () => {
+  const stageIds: readonly StageId[] = ['small', 'large'];
 
-  it('A* 探索が池を避けて段差上のセル（高さ2）へ経路を見つける', () => {
-    const grid = createDemoGrid(
-      WORLD_CONFIG.gridWidth,
-      WORLD_CONFIG.gridHeight,
-    );
-    const path = findPath(grid, grid.spawn, { x: 2, z: 2 });
-    expect(path.length).toBeGreaterThan(0);
-    const last = path[path.length - 1];
-    expect(last).toEqual({ x: 2, z: 2 });
+  for (const stageId of stageIds) {
+    it(`${stageId} ステージが点対称であり flatCutCount === 0 かつ reachableRatio === 1 を満たす`, () => {
+      const preset = STAGE_PRESETS[stageId];
+      const arena = createArenaByStage(stageId);
+      expect(arena.width).toBe(preset.width);
+      expect(arena.height).toBe(preset.height);
+      expect(arena.reachability.flatCutCount).toBe(0);
+      expect(arena.reachability.reachableRatio).toBe(1);
 
-    const waterPath = findPath(grid, grid.spawn, { x: 9, z: 2 });
-    expect(waterPath).toEqual([]);
-  });
+      // 全セルが高さ・歩行可否・塗装可否で点対称であることを確認
+      for (let z = 0; z < arena.height; z++) {
+        for (let x = 0; x < arena.width; x++) {
+          const a = getArenaCell(arena, x, z);
+          const b = getArenaCell(
+            arena,
+            arena.width - 1 - x,
+            arena.height - 1 - z,
+          );
+          expect(a).toBeDefined();
+          expect(b).toBeDefined();
+          expect(a?.height).toBe(b?.height);
+          expect(a?.walkable).toBe(b?.walkable);
+          expect(a?.paintable).toBe(b?.paintable);
+        }
+      }
+
+      const before = getPaintStats(arena);
+      expect(before.whiteCount).toBe(before.blackCount);
+      const center = Math.floor(arena.width / 2);
+      const painted = paintCircle(arena, center, center, 1.5, 'white');
+      expect(painted).toBeGreaterThan(0);
+      const after = getPaintStats(arena);
+      expect(after.whiteCount).toBe(before.whiteCount + painted);
+    });
+  }
 });
 
-describe('SaveDataSchema 検証', () => {
-  it('正常なセーブデータを受理し、範囲外の改ざんデータを拒否する', () => {
-    const world = new GameWorld(42, 'high');
-    world.start();
-    world.fastForward(20);
-    const save = world.toSaveData();
-    expect(parseSaveData(save).ok).toBe(true);
+describe('SaveDataSchema v3 検証とステージ別セーブ復元', () => {
+  it('small / large 両ステージの正常セーブを受理・復元し、不整合データを拒否する', () => {
+    for (const stageId of ['small', 'large'] as const) {
+      const world = new GameWorld(42, 'high', stageId);
+      world.setControlMode('spectate');
+      world.start();
+      world.fastForward(20);
 
-    const invalidNeg = { ...save, actor: { ...save.actor, x: -1 } };
-    expect(parseSaveData(invalidNeg).ok).toBe(false);
+      const save = world.toSaveData();
+      expect(save.stageId).toBe(stageId);
+      expect(parseSaveData(save).ok).toBe(true);
 
-    const invalidVer = { ...save, version: 999 };
-    expect(parseSaveData(invalidVer).ok).toBe(false);
-
-    const invalidNaN = { ...save, elapsedSec: Number.NaN };
-    expect(parseSaveData(invalidNaN).ok).toBe(false);
-  });
-});
-
-describe('GameWorld 早送りシミュレーション整合性', () => {
-  it('通常歩幅（1/30秒）連続実行と大きな歩幅（0.5秒）早送りの結果が完全一致する', () => {
-    const normalWorld = new GameWorld(42, 'high');
-    normalWorld.start();
-    for (let i = 0; i < 60 * 30; i++) {
-      normalWorld.update(1 / 30);
+      const restored = new GameWorld(
+        999,
+        'low',
+        stageId === 'small' ? 'large' : 'small',
+      );
+      expect(restored.loadSaveData(save).ok).toBe(true);
+      const mOrig = world.getMetrics();
+      const mRestored = restored.getMetrics();
+      expect(mRestored.stageId).toBe(stageId);
+      expect(mRestored.gridWidth).toBe(mOrig.gridWidth);
+      expect(mRestored.seed).toBe(mOrig.seed);
+      expect(mRestored.elapsedSec).toBe(mOrig.elapsedSec);
+      expect(mRestored.whiteCount).toBe(mOrig.whiteCount);
+      expect(mRestored.blackCount).toBe(mOrig.blackCount);
+      expect(mRestored.playerUnit).toEqual(mOrig.playerUnit);
     }
 
-    const fastWorld = new GameWorld(42, 'high');
-    fastWorld.start();
-    for (let i = 0; i < 60 * 2; i++) {
-      fastWorld.update(0.5);
+    // 改ざん・不整合データ群の拒否確認
+    const smallWorld = new GameWorld(42, 'high', 'small');
+    smallWorld.setControlMode('spectate');
+    smallWorld.start();
+    smallWorld.fastForward(10);
+    const smallSave = smallWorld.toSaveData();
+
+    // 旧バージョン拒否
+    expect(parseSaveData({ ...smallSave, version: 2 }).ok).toBe(false);
+    // NaN 拒否
+    expect(parseSaveData({ ...smallSave, elapsedSec: Number.NaN }).ok).toBe(
+      false,
+    );
+    // ステージと paint 配列長の不整合拒否（16x16 配列を large として偽装）
+    expect(parseSaveData({ ...smallSave, stageId: 'large' }).ok).toBe(false);
+    // 不正な paint 値拒否
+    expect(
+      parseSaveData({
+        ...smallSave,
+        paint: [9, ...smallSave.paint.slice(1)],
+      }).ok,
+    ).toBe(false);
+    // small(16x16) に対する上限超え座標拒否
+    const firstUnit = smallSave.units[0];
+    if (firstUnit) {
+      expect(
+        parseSaveData({
+          ...smallSave,
+          units: [{ ...firstUnit, x: 20 }, ...smallSave.units.slice(1)],
+        }).ok,
+      ).toBe(false);
+      expect(
+        parseSaveData({
+          ...smallSave,
+          units: [{ ...firstUnit, x: -1 }, ...smallSave.units.slice(1)],
+        }).ok,
+      ).toBe(false);
     }
-
-    const mNormal = normalWorld.getMetrics();
-    const mFast = fastWorld.getMetrics();
-    expect(mFast.stepCount).toBe(mNormal.stepCount);
-    expect(mFast.elapsedSec).toBe(mNormal.elapsedSec);
-    expect(mFast.collected).toBe(mNormal.collected);
-    expect(mFast.actorPos).toEqual(mNormal.actorPos);
-    expect(mFast.itemCount).toBe(mNormal.itemCount);
   });
+});
 
-  it('120秒の自動運用で継続的にアイテム収集でき、座標や状態が破綻しない', () => {
-    const world = new GameWorld(77, 'low');
-    world.start();
-    world.fastForward(120);
-    const metrics = world.getMetrics();
-    expect(metrics.collected).toBeGreaterThanOrEqual(5);
-    expect(Number.isFinite(metrics.actorPos.x)).toBe(true);
-    expect(Number.isFinite(metrics.actorPos.z)).toBe(true);
-    expect(metrics.flatCutCount).toBe(0);
-  });
+describe('GameWorld 大小2ステージの決定論・早送り整合性・バランス検証', () => {
+  const stageIds: readonly StageId[] = ['small', 'large'];
+
+  for (const stageId of stageIds) {
+    it(`${stageId} ステージで通常歩幅（1/30秒）連続実行と早送り（0.5秒）が完全一致する`, () => {
+      const durationSec = STAGE_PRESETS[stageId].durationSec;
+      const normalWorld = new GameWorld(42, 'high', stageId);
+      normalWorld.setControlMode('spectate');
+      normalWorld.start();
+      for (let i = 0; i < durationSec * 30; i++) {
+        normalWorld.update(1 / 30);
+      }
+
+      const fastWorld = new GameWorld(42, 'high', stageId);
+      fastWorld.setControlMode('spectate');
+      fastWorld.start();
+      for (let i = 0; i < durationSec * 2; i++) {
+        fastWorld.update(0.5);
+      }
+
+      const mNormal = normalWorld.getMetrics();
+      const mFast = fastWorld.getMetrics();
+      expect(mFast.stageId).toBe(stageId);
+      expect(mFast.matchDurationSec).toBe(durationSec);
+      expect(mFast.sceneState).toBe('gameover');
+      expect(mNormal.sceneState).toBe('gameover');
+      expect(mFast.stepCount).toBe(mNormal.stepCount);
+      expect(mFast.elapsedSec).toBe(mNormal.elapsedSec);
+      expect(mFast.whiteCount).toBe(mNormal.whiteCount);
+      expect(mFast.blackCount).toBe(mNormal.blackCount);
+      expect(mFast.totalKOs).toBe(mNormal.totalKOs);
+      expect(mFast.playerUnit).toEqual(mNormal.playerUnit);
+      expect(mFast.matchResult).toEqual(mNormal.matchResult);
+      expect(fastWorld.getUnits()).toEqual(normalWorld.getUnits());
+    });
+
+    it(`${stageId} ステージで複数シードの AI 観戦フル試合が完走し、両チーム塗り率 15% 超で決着する`, () => {
+      const durationSec = STAGE_PRESETS[stageId].durationSec;
+      const seeds = [42, 77, 101];
+      for (const seed of seeds) {
+        const world = new GameWorld(seed, 'low', stageId);
+        world.setControlMode('spectate');
+        world.start();
+        world.fastForward(durationSec);
+
+        const metrics = world.getMetrics();
+        expect(metrics.sceneState).toBe('gameover');
+        expect(metrics.matchResult).not.toBeNull();
+        expect(metrics.flatCutCount).toBe(0);
+        expect(metrics.reachableRatio).toBe(1);
+        expect(metrics.whiteRatio).toBeGreaterThan(0.15);
+        expect(metrics.blackRatio).toBeGreaterThan(0.15);
+        expect(Number.isFinite(metrics.playerUnit.x)).toBe(true);
+        expect(Number.isFinite(metrics.playerUnit.z)).toBe(true);
+        expect(world.getCommentary().length).toBeGreaterThanOrEqual(3);
+      }
+    });
+  }
 });

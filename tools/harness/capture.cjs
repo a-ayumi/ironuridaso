@@ -8,22 +8,37 @@ const {
   attachErrorCollector,
 } = require('./lib/server.cjs');
 
-async function captureViewport(browser, port, outFile, width, height) {
-  const page = await browser.newPage({ viewport: { width, height } });
+async function captureShot(browser, port, spec) {
+  const page = await browser.newPage({
+    viewport: { width: spec.width, height: spec.height },
+  });
   const errors = attachErrorCollector(page);
-  await page.goto(`http://127.0.0.1:${port}/?seed=42&autostart=1`);
+  await page.goto(`http://127.0.0.1:${port}/${spec.query}`);
   await page.waitForFunction(() => Boolean(window.__game), null, {
     timeout: 30000,
   });
 
-  await page.evaluate(() => {
-    window.__game.fastForward(5);
+  const info = await page.evaluate((ffSecs) => {
+    window.__game.fastForward(ffSecs);
     return new Promise((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(resolve));
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          resolve({
+            cameraMode: window.__game.getCameraMode(),
+            state: window.__game.state(),
+          });
+        }),
+      );
     });
-  });
+  }, spec.ffSecs);
 
-  await page.screenshot({ path: outFile });
+  if (info.cameraMode !== spec.expectedCamera) {
+    errors.push(
+      `cameraMode 不一致 (${spec.outFile}): expected=${spec.expectedCamera}, actual=${info.cameraMode}`,
+    );
+  }
+
+  await page.screenshot({ path: spec.outFile });
   await page.close();
   return errors;
 }
@@ -31,38 +46,64 @@ async function captureViewport(browser, port, outFile, width, height) {
 async function main() {
   const distDir = process.argv[2] || '.tmp/verify-dist';
   const outDir = process.argv[3] || '.tmp/captures';
-  const baseName = process.argv[4] || 'baseline';
+  const rawBaseName = process.argv[4];
+  const prefix =
+    !rawBaseName || rawBaseName === 'baseline' ? 'stage-b2' : rawBaseName;
 
   fs.mkdirSync(outDir, { recursive: true });
   const srv = await startStaticServer(distDir);
   const browser = await launchSwiftShaderBrowser();
 
   try {
-    const pcPath = path.join(outDir, `${baseName}-pc.png`);
-    const mobilePath = path.join(outDir, `${baseName}-mobile.png`);
+    const shots = [
+      {
+        query: '?seed=42&autostart=1&mode=manual&stage=large',
+        ffSecs: 15,
+        width: 1280,
+        height: 800,
+        expectedCamera: 'tps',
+        outFile: path.join(outDir, `${prefix}-tps-pc.png`),
+      },
+      {
+        query: '?seed=42&autostart=1&mode=manual&stage=large',
+        ffSecs: 15,
+        width: 390,
+        height: 844,
+        expectedCamera: 'tps',
+        outFile: path.join(outDir, `${prefix}-tps-mobile.png`),
+      },
+      {
+        query: '?seed=42&autostart=1&mode=spectate&stage=large',
+        ffSecs: 30,
+        width: 1280,
+        height: 800,
+        expectedCamera: 'overview',
+        outFile: path.join(outDir, `${prefix}-overview-pc.png`),
+      },
+      {
+        query: '?seed=42&autostart=1&mode=spectate&stage=large',
+        ffSecs: 30,
+        width: 390,
+        height: 844,
+        expectedCamera: 'overview',
+        outFile: path.join(outDir, `${prefix}-overview-mobile.png`),
+      },
+    ];
 
-    const pcErrors = await captureViewport(
-      browser,
-      srv.port,
-      pcPath,
-      1280,
-      800,
-    );
-    const mobileErrors = await captureViewport(
-      browser,
-      srv.port,
-      mobilePath,
-      390,
-      844,
-    );
+    const allErrors = [];
+    for (const s of shots) {
+      const errs = await captureShot(browser, srv.port, s);
+      allErrors.push(...errs);
+    }
 
-    const allErrors = [...pcErrors, ...mobileErrors];
     if (allErrors.length > 0) {
       console.error('[verify:capture] 撮影中にエラーを検出しました:');
       for (const e of allErrors) console.error('  -', e);
       process.exitCode = 1;
     } else {
-      console.log(`[verify:capture] 保存完了: ${pcPath}, ${mobilePath}`);
+      console.log(
+        `[verify:capture] 保存完了: ${shots.map((s) => s.outFile).join(', ')}`,
+      );
     }
   } finally {
     await browser.close();

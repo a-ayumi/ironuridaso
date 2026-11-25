@@ -1,32 +1,58 @@
-/* デザインシステムトークン定義（カラー・余白・角丸・タイポグラフィ） */
+/* 白黒モノクロ MOC デザインシステムトークン定義 */
 :root {
-  --color-bg: hsl(212 30% 13%);
-  --color-surface: hsl(214 26% 18%);
-  --color-surface-glass: hsla(214, 28%, 14%, 0.84);
-  --color-surface-elevated: hsla(214, 26%, 22%, 0.92);
-  --color-border: hsla(210, 28%, 72%, 0.22);
-  --color-text: hsl(42 30% 94%);
-  --color-text-muted: hsl(210 18% 74%);
-  --color-accent: hsl(34 86% 62%);
-  --color-accent-hover: hsl(34 92% 68%);
-  --color-accent-text: hsl(212 36% 12%);
-  --color-ok: hsl(146 58% 54%);
-  --color-warn: hsl(18 84% 62%);
+  --color-bg: #16181c;
+  --color-surface: #1d2026;
+  --color-surface-glass: rgba(22, 24, 29, 0.84);
+  --color-surface-elevated: rgba(38, 42, 49, 0.92);
+  --color-surface-hover: rgba(56, 61, 71, 0.96);
+  --color-surface-active: rgba(246, 247, 249, 0.18);
+  --color-backdrop: rgba(12, 14, 18, 0.74);
 
+  --color-border: rgba(232, 235, 239, 0.22);
+  --color-border-strong: rgba(246, 247, 249, 0.62);
+  --color-border-subtle: rgba(232, 235, 239, 0.12);
+
+  --color-text: #f4f6f8;
+  --color-text-muted: #aeb4c0;
+  --color-text-inverse: #14171c;
+
+  --color-accent: #f6f7f9;
+  --color-accent-hover: #dde1e8;
+  --color-accent-text: #14171c;
+
+  --color-team-white: #f6f7f9;
+  --color-team-white-edge: #cfd4dc;
+  --color-team-black: #171a20;
+  --color-team-black-edge: #9da4b2;
+  --color-neutral-bar: #545963;
+
+  --color-ink-track: rgba(232, 235, 239, 0.16);
+  --color-ink-fill: #f0f2f5;
+  --color-ink-low: #8f96a3;
+  --color-pill-bg: rgba(246, 247, 249, 0.1);
+  --color-crosshair: rgba(246, 247, 249, 0.86);
+  --color-crosshair-outline: rgba(20, 23, 28, 0.78);
+  --color-transparent: transparent;
+
+  --space-2xs: 2px;
   --space-xs: 4px;
   --space-sm: 8px;
   --space-md: 12px;
   --space-lg: 18px;
   --space-xl: 24px;
 
+  --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 10px;
-  --radius-lg: 16px;
+  --radius-lg: 14px;
   --radius-pill: 999px;
 
   --font-sans:
     "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 
-  --shadow-panel: 0 10px 28px hsla(215, 40%, 6%, 0.45);
+  --shadow-panel: 0 10px 26px rgba(6, 8, 12, 0.5);
+  --shadow-card: 0 18px 42px rgba(4, 6, 10, 0.68);
+  --shadow-touch: 0 6px 18px rgba(4, 6, 10, 0.45);
+  --shadow-crosshair: 0 0 3px rgba(10, 12, 16, 0.9);
 }

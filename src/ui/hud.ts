@@ -1,47 +1,95 @@
-import type { QualityLevel } from '../config/constants';
-import type { ActorAiState, SceneState } from '../core/stateMachine';
-import type { WorldMetrics } from '../core/world';
-
-const AI_STATE_LABEL: Record<ActorAiState, string> = {
-  idle: '待機',
-  forage: '探索中',
-  roam: '巡回中',
-  rest: '休憩中',
-  stuck: '停止検知',
-  recover: '復帰中',
-};
-
-const SCENE_STATE_LABEL: Record<SceneState, string> = {
-  boot: '初期化',
-  title: 'タイトル',
-  playing: '稼働中',
-  paused: '一時停止',
-  gameover: '終了',
-};
+import {
+  type ControlMode,
+  type QualityLevel,
+  STAGE_PRESETS,
+  type StageId,
+} from '../config/constants';
+import type { CommentaryEvent, MatchResult, WorldMetrics } from '../core/world';
 
 export interface HudCallbacks {
-  onStart: () => void;
+  onStartManual: () => void;
+  onStartSpectate: () => void;
+  onSelectStage: (stageId: StageId) => void;
+  onToggleStage: () => void;
   onLoadSaved: () => void;
-  onTogglePause: () => void;
+  onToggleControlMode: () => void;
+  onToggleSimSpeed: () => void;
   onToggleQuality: () => void;
+  onTogglePause: () => void;
   onSave: () => void;
-  onReset: () => void;
+  onRematch: () => void;
+}
+
+const MAX_FEED_ITEMS = 3;
+
+function formatRatioPercent(ratio: number): string {
+  const pct = Math.max(0, Math.min(100, ratio * 100));
+  return `${pct.toFixed(1)}%`;
+}
+
+function formatEventTime(timeSec: number): string {
+  const clamped = Math.max(0, Math.floor(timeSec));
+  const min = Math.floor(clamped / 60);
+  const sec = clamped % 60;
+  return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+
+function formatWinnerLabel(result: MatchResult): string {
+  if (result.winner === 'white') return '白チーム勝利';
+  if (result.winner === 'black') return '黒チーム勝利';
+  return '引き分け';
+}
+
+function formatStageButtonLabel(stageId: StageId): string {
+  return stageId === 'small' ? '小(60s)' : '大(90s)';
 }
 
 /**
- * HTML文字列注入を使用せず DOM API のみで構築するコンパクト HUD。
+ * DOM API のみで構築する白黒モノクロ MOC 向けコンパクト HUD。
  */
 export class HudController {
   private readonly root: HTMLElement;
-  private readonly timeVal: HTMLElement;
-  private readonly collectedVal: HTMLElement;
-  private readonly aiVal: HTMLElement;
+  private readonly bottomWrap: HTMLElement;
+  private readonly crosshairEl: HTMLElement;
+  private readonly tpsHintEl: HTMLElement;
+
+  private readonly timerVal: HTMLElement;
+  private readonly whitePctVal: HTMLElement;
+  private readonly blackPctVal: HTMLElement;
+  private readonly turfWhiteBar: HTMLElement;
+  private readonly turfBlackBar: HTMLElement;
+  private readonly inkFillBar: HTMLElement;
+  private readonly inkTextVal: HTMLElement;
+  private readonly unitBadgeEl: HTMLElement;
+
+  private readonly stageBtn: HTMLButtonElement;
+  private readonly modeBtn: HTMLButtonElement;
+  private readonly speedBtn: HTMLButtonElement;
   private readonly qualityBtn: HTMLButtonElement;
   private readonly pauseBtn: HTMLButtonElement;
+
+  private readonly feedListEl: HTMLUListElement;
+  private readonly feedMetaEl: HTMLElement;
+  private lastFeedSignature = '';
+
   private readonly toastEl: HTMLElement;
-  private readonly overlayEl: HTMLElement;
-  private readonly overlayLoadBtn: HTMLButtonElement;
   private toastTimer: number | null = null;
+
+  private readonly titleOverlayEl: HTMLElement;
+  private readonly titleStageSmallBtn: HTMLButtonElement;
+  private readonly titleStageLargeBtn: HTMLButtonElement;
+  private readonly titleLoadBtn: HTMLButtonElement;
+
+  private readonly resultOverlayEl: HTMLElement;
+  private readonly resultWinnerEl: HTMLElement;
+  private readonly resultWhitePctEl: HTMLElement;
+  private readonly resultBlackPctEl: HTMLElement;
+  private readonly resultWhiteBar: HTMLElement;
+  private readonly resultBlackBar: HTMLElement;
+  private readonly resultKdEl: HTMLElement;
+  private readonly resultPaintedEl: HTMLElement;
+  private readonly resultRewardEl: HTMLElement;
+  private readonly resultRecordEl: HTMLElement;
 
   constructor(
     container: HTMLElement,
@@ -51,91 +99,322 @@ export class HudController {
     this.root = document.createElement('div');
     this.root.className = 'hud-root';
 
+    // 手動 TPS モード専用クロスヘア
+    this.crosshairEl = document.createElement('div');
+    this.crosshairEl.className = 'hud-crosshair hud-crosshair-hidden';
+    const tickTop = document.createElement('span');
+    tickTop.className = 'hud-crosshair-tick hud-crosshair-top';
+    const tickBottom = document.createElement('span');
+    tickBottom.className = 'hud-crosshair-tick hud-crosshair-bottom';
+    const tickLeft = document.createElement('span');
+    tickLeft.className = 'hud-crosshair-tick hud-crosshair-left';
+    const tickRight = document.createElement('span');
+    tickRight.className = 'hud-crosshair-tick hud-crosshair-right';
+    const tickDot = document.createElement('span');
+    tickDot.className = 'hud-crosshair-dot';
+    this.crosshairEl.append(tickTop, tickBottom, tickLeft, tickRight, tickDot);
+
+    // 上部コンパクトバー
     const topbar = document.createElement('div');
     topbar.className = 'hud-topbar';
 
-    const metrics = document.createElement('div');
-    metrics.className = 'hud-metrics';
+    const statusRow = document.createElement('div');
+    statusRow.className = 'hud-status-row';
 
-    const timeItem = this.createMetricItem('時間');
-    this.timeVal = timeItem.valueEl;
-    const collectedItem = this.createMetricItem('収集');
-    this.collectedVal = collectedItem.valueEl;
-    this.collectedVal.classList.add('hud-value-accent');
-    const aiItem = this.createMetricItem('状態');
-    this.aiVal = aiItem.valueEl;
-    this.aiVal.classList.add('hud-value-ok');
+    // 残り時間
+    const timerBox = document.createElement('div');
+    timerBox.className = 'hud-timer-box';
+    const timerLabel = document.createElement('span');
+    timerLabel.className = 'hud-timer-label';
+    timerLabel.textContent = '残り';
+    this.timerVal = document.createElement('span');
+    this.timerVal.className = 'hud-timer-value';
+    this.timerVal.textContent = '90.0s';
+    timerBox.append(timerLabel, this.timerVal);
 
-    metrics.append(timeItem.wrap, collectedItem.wrap, aiItem.wrap);
+    // 白 vs 黒 塗り率バー
+    const turfWrap = document.createElement('div');
+    turfWrap.className = 'hud-turf-wrap';
 
+    const whiteReadout = document.createElement('div');
+    whiteReadout.className = 'hud-team-readout';
+    const whiteSwatch = document.createElement('span');
+    whiteSwatch.className = 'hud-team-swatch hud-swatch-white';
+    this.whitePctVal = document.createElement('span');
+    this.whitePctVal.textContent = '白 0.0%';
+    whiteReadout.append(whiteSwatch, this.whitePctVal);
+
+    const turfTrack = document.createElement('div');
+    turfTrack.className = 'hud-turf-track';
+    this.turfWhiteBar = document.createElement('div');
+    this.turfWhiteBar.className = 'hud-turf-white';
+    this.turfWhiteBar.style.width = '0%';
+    this.turfBlackBar = document.createElement('div');
+    this.turfBlackBar.className = 'hud-turf-black';
+    this.turfBlackBar.style.width = '0%';
+    turfTrack.append(this.turfWhiteBar, this.turfBlackBar);
+
+    const blackReadout = document.createElement('div');
+    blackReadout.className = 'hud-team-readout';
+    this.blackPctVal = document.createElement('span');
+    this.blackPctVal.textContent = '黒 0.0%';
+    const blackSwatch = document.createElement('span');
+    blackSwatch.className = 'hud-team-swatch hud-swatch-black';
+    blackReadout.append(this.blackPctVal, blackSwatch);
+
+    turfWrap.append(whiteReadout, turfTrack, blackReadout);
+
+    // 自機インク残量
+    const inkWrap = document.createElement('div');
+    inkWrap.className = 'hud-ink-wrap';
+    const inkLabel = document.createElement('span');
+    inkLabel.className = 'hud-label';
+    inkLabel.textContent = 'インク';
+    const inkTrack = document.createElement('div');
+    inkTrack.className = 'hud-ink-track';
+    this.inkFillBar = document.createElement('div');
+    this.inkFillBar.className = 'hud-ink-fill';
+    this.inkFillBar.style.width = '100%';
+    inkTrack.append(this.inkFillBar);
+    this.inkTextVal = document.createElement('span');
+    this.inkTextVal.className = 'hud-ink-text';
+    this.inkTextVal.textContent = '100%';
+    this.unitBadgeEl = document.createElement('span');
+    this.unitBadgeEl.className = 'hud-unit-badge';
+    this.unitBadgeEl.textContent = '待機';
+    inkWrap.append(inkLabel, inkTrack, this.inkTextVal, this.unitBadgeEl);
+
+    statusRow.append(timerBox, turfWrap, inkWrap);
+
+    // 操作ボタン群
     const controls = document.createElement('div');
     controls.className = 'hud-controls';
 
-    this.pauseBtn = this.createButton(
-      '一時停止',
+    this.stageBtn = this.createButton(
+      '大(90s)',
       false,
-      callbacks.onTogglePause,
+      callbacks.onToggleStage,
     );
+    this.modeBtn = this.createButton(
+      '手動',
+      false,
+      callbacks.onToggleControlMode,
+    );
+    this.speedBtn = this.createButton('1x', false, callbacks.onToggleSimSpeed);
     this.qualityBtn = this.createButton(
       '画質: 高',
       false,
       callbacks.onToggleQuality,
     );
+    this.pauseBtn = this.createButton(
+      '一時停止',
+      false,
+      callbacks.onTogglePause,
+    );
     const saveBtn = this.createButton('保存', false, callbacks.onSave);
-    const resetBtn = this.createButton('初期化', false, callbacks.onReset);
+    const rematchBtn = this.createButton('再戦', false, callbacks.onRematch);
 
-    controls.append(this.pauseBtn, this.qualityBtn, saveBtn, resetBtn);
-    topbar.append(metrics, controls);
+    controls.append(
+      this.stageBtn,
+      this.modeBtn,
+      this.speedBtn,
+      this.qualityBtn,
+      this.pauseBtn,
+      saveBtn,
+      rematchBtn,
+    );
+    topbar.append(statusRow, controls);
+
+    // 下部エリア（実況フィード＋トースト＋TPS操作ヒント＋モバイル操作枠）
+    this.bottomWrap = document.createElement('div');
+    this.bottomWrap.className = 'hud-bottom';
+
+    const bottomInfo = document.createElement('div');
+    bottomInfo.className = 'hud-bottom-info';
+
+    const feedBox = document.createElement('div');
+    feedBox.className = 'hud-feed';
+    const feedHeader = document.createElement('div');
+    feedHeader.className = 'hud-feed-header';
+    const feedTitle = document.createElement('span');
+    feedTitle.textContent = '実況ログ';
+    this.feedMetaEl = document.createElement('span');
+    this.feedMetaEl.textContent = 'KO 0 / PT 0';
+    feedHeader.append(feedTitle, this.feedMetaEl);
+
+    this.feedListEl = document.createElement('ul');
+    this.feedListEl.className = 'hud-feed-list';
+    feedBox.append(feedHeader, this.feedListEl);
 
     this.toastEl = document.createElement('div');
-    this.toastEl.className = 'hud-status-toast';
-    this.toastEl.textContent = '準備完了';
+    this.toastEl.className = 'hud-status-toast hud-status-toast-hidden';
 
-    this.overlayEl = document.createElement('div');
-    this.overlayEl.className = 'hud-overlay';
+    bottomInfo.append(feedBox, this.toastEl);
 
-    const card = document.createElement('div');
-    card.className = 'hud-card';
+    this.tpsHintEl = document.createElement('div');
+    this.tpsHintEl.className = 'hud-tps-hint hud-tps-hint-hidden';
+    this.setPointerLocked(false);
 
-    const title = document.createElement('h1');
-    title.className = 'hud-card-title';
-    title.textContent = '箱庭ジオラマ開発基盤';
+    this.bottomWrap.append(bottomInfo, this.tpsHintEl);
 
-    const desc = document.createElement('p');
-    desc.className = 'hud-card-desc';
-    desc.textContent =
-      'Three.js + 決定論的コア + 自動検証ハーネス（Stage A 最小見本）';
+    // タイトルオーバーレイ
+    this.titleOverlayEl = document.createElement('div');
+    this.titleOverlayEl.className = 'hud-overlay';
 
-    const cardActions = document.createElement('div');
-    cardActions.className = 'hud-card-actions';
+    const titleCard = document.createElement('div');
+    titleCard.className = 'hud-card';
 
-    const startBtn = this.createButton('はじめる', true, callbacks.onStart);
-    this.overlayLoadBtn = this.createButton(
+    const titleKicker = document.createElement('p');
+    titleKicker.className = 'hud-card-kicker';
+    titleKicker.textContent = 'STAGE B-2 / MONOCHROME PROTOTYPE';
+
+    const titleHeading = document.createElement('h1');
+    titleHeading.className = 'hud-card-title';
+    titleHeading.textContent = 'ironuridaso（白黒MOC）';
+
+    const titleDesc = document.createElement('p');
+    titleDesc.className = 'hud-card-desc';
+    titleDesc.textContent =
+      '2 vs 2 塗り・潜伏・陣取りプロトタイプ（手動TPS / AI観戦俯瞰）';
+
+    // ステージ選択トグル（小 16x16 / 大 24x24）
+    const stageSelector = document.createElement('div');
+    stageSelector.className = 'hud-stage-selector';
+    stageSelector.setAttribute('role', 'group');
+    stageSelector.setAttribute('aria-label', 'ステージサイズ選択');
+
+    this.titleStageSmallBtn = document.createElement('button');
+    this.titleStageSmallBtn.type = 'button';
+    this.titleStageSmallBtn.className = 'hud-stage-option';
+    this.titleStageSmallBtn.textContent = STAGE_PRESETS.small.label;
+    this.titleStageSmallBtn.addEventListener('click', () => {
+      callbacks.onSelectStage('small');
+    });
+
+    this.titleStageLargeBtn = document.createElement('button');
+    this.titleStageLargeBtn.type = 'button';
+    this.titleStageLargeBtn.className =
+      'hud-stage-option hud-stage-option-active';
+    this.titleStageLargeBtn.textContent = STAGE_PRESETS.large.label;
+    this.titleStageLargeBtn.addEventListener('click', () => {
+      callbacks.onSelectStage('large');
+    });
+
+    stageSelector.append(this.titleStageSmallBtn, this.titleStageLargeBtn);
+
+    const titleHint = document.createElement('p');
+    titleHint.className = 'hud-card-hint';
+    titleHint.textContent =
+      '手動TPS: WASD移動 / クリックで視点ロック(Esc解除) / Q・E・右ドラッグ旋回 / 左長押し・Space発射 / Shift・右長押し潜伏';
+
+    const titleActions = document.createElement('div');
+    titleActions.className = 'hud-card-actions';
+
+    const startManualBtn = this.createButton(
+      '手動で参戦',
+      true,
+      callbacks.onStartManual,
+    );
+    const startSpectateBtn = this.createButton(
+      'AI観戦で開始',
+      false,
+      callbacks.onStartSpectate,
+    );
+    this.titleLoadBtn = this.createButton(
       '続きから',
       false,
       callbacks.onLoadSaved,
     );
-    this.overlayLoadBtn.disabled = !hasSaved;
+    this.titleLoadBtn.disabled = !hasSaved;
 
-    cardActions.append(startBtn, this.overlayLoadBtn);
-    card.append(title, desc, cardActions);
-    this.overlayEl.append(card);
+    titleActions.append(startManualBtn, startSpectateBtn, this.titleLoadBtn);
+    titleCard.append(
+      titleKicker,
+      titleHeading,
+      titleDesc,
+      stageSelector,
+      titleHint,
+      titleActions,
+    );
+    this.titleOverlayEl.append(titleCard);
 
-    this.root.append(topbar, this.toastEl, this.overlayEl);
+    // リザルトオーバーレイ
+    this.resultOverlayEl = document.createElement('div');
+    this.resultOverlayEl.className = 'hud-overlay hud-overlay-hidden';
+
+    const resultCard = document.createElement('div');
+    resultCard.className = 'hud-card';
+
+    const resultKicker = document.createElement('p');
+    resultKicker.className = 'hud-card-kicker';
+    resultKicker.textContent = 'MATCH RESULT';
+
+    this.resultWinnerEl = document.createElement('h2');
+    this.resultWinnerEl.className = 'hud-card-title';
+    this.resultWinnerEl.textContent = '引き分け';
+
+    const resultScoreRow = document.createElement('div');
+    resultScoreRow.className = 'hud-result-score';
+    this.resultWhitePctEl = document.createElement('span');
+    this.resultWhitePctEl.textContent = '白 0.0%';
+    this.resultBlackPctEl = document.createElement('span');
+    this.resultBlackPctEl.textContent = '黒 0.0%';
+    resultScoreRow.append(this.resultWhitePctEl, this.resultBlackPctEl);
+
+    const resultBar = document.createElement('div');
+    resultBar.className = 'hud-turf-track hud-result-bar';
+    this.resultWhiteBar = document.createElement('div');
+    this.resultWhiteBar.className = 'hud-turf-white';
+    this.resultBlackBar = document.createElement('div');
+    this.resultBlackBar.className = 'hud-turf-black';
+    resultBar.append(this.resultWhiteBar, this.resultBlackBar);
+
+    const resultGrid = document.createElement('div');
+    resultGrid.className = 'hud-result-grid';
+
+    const kdCell = this.createResultCell('自機 キル / デス');
+    this.resultKdEl = kdCell.valueEl;
+    const paintedCell = this.createResultCell('自機 塗りマス数');
+    this.resultPaintedEl = paintedCell.valueEl;
+    const rewardCell = this.createResultCell('獲得研究PT');
+    this.resultRewardEl = rewardCell.valueEl;
+    const recordCell = this.createResultCell('通算 勝利 / PT');
+    this.resultRecordEl = recordCell.valueEl;
+
+    resultGrid.append(
+      kdCell.wrap,
+      paintedCell.wrap,
+      rewardCell.wrap,
+      recordCell.wrap,
+    );
+
+    const resultActions = document.createElement('div');
+    resultActions.className = 'hud-card-actions';
+    const playAgainBtn = this.createButton(
+      'もう1戦',
+      true,
+      callbacks.onRematch,
+    );
+    resultActions.append(playAgainBtn);
+
+    resultCard.append(
+      resultKicker,
+      this.resultWinnerEl,
+      resultScoreRow,
+      resultBar,
+      resultGrid,
+      resultActions,
+    );
+    this.resultOverlayEl.append(resultCard);
+
+    this.root.append(
+      this.crosshairEl,
+      topbar,
+      this.bottomWrap,
+      this.titleOverlayEl,
+      this.resultOverlayEl,
+    );
     container.appendChild(this.root);
-  }
-
-  private createMetricItem(label: string) {
-    const wrap = document.createElement('div');
-    wrap.className = 'hud-metric';
-    const labelEl = document.createElement('span');
-    labelEl.className = 'hud-label';
-    labelEl.textContent = label;
-    const valueEl = document.createElement('span');
-    valueEl.className = 'hud-value';
-    valueEl.textContent = '-';
-    wrap.append(labelEl, valueEl);
-    return { wrap, valueEl };
   }
 
   private createButton(
@@ -151,38 +430,177 @@ export class HudController {
     return btn;
   }
 
-  update(metrics: WorldMetrics): void {
-    this.timeVal.textContent = `${metrics.elapsedSec.toFixed(1)}s`;
-    this.collectedVal.textContent = String(metrics.collected);
-    const sceneLabel = SCENE_STATE_LABEL[metrics.sceneState];
-    const aiLabel = AI_STATE_LABEL[metrics.actorState];
-    this.aiVal.textContent =
-      metrics.sceneState === 'playing' ? aiLabel : `${sceneLabel}/${aiLabel}`;
+  private createResultCell(label: string) {
+    const wrap = document.createElement('div');
+    wrap.className = 'hud-result-cell';
+    const labelEl = document.createElement('span');
+    labelEl.className = 'hud-result-cell-label';
+    labelEl.textContent = label;
+    const valueEl = document.createElement('span');
+    valueEl.className = 'hud-result-cell-value';
+    valueEl.textContent = '-';
+    wrap.append(labelEl, valueEl);
+    return { wrap, valueEl };
+  }
 
+  getTouchContainer(): HTMLElement {
+    return this.bottomWrap;
+  }
+
+  setPointerLocked(locked: boolean): void {
+    this.tpsHintEl.textContent = locked
+      ? '視点ロック中: マウス旋回 / Esc解除 / WASD移動 / 左長押し・Space発射 / Shift・右長押し潜伏'
+      : 'WASD移動 / クリックで視点ロック / Q・E・右ドラッグ旋回 / 左長押し・Space発射 / Shift・右長押し潜伏';
+  }
+
+  update(metrics: WorldMetrics, commentary: readonly CommentaryEvent[]): void {
+    this.timerVal.textContent = `${Math.max(0, metrics.remainingSec).toFixed(1)}s`;
+
+    const whitePctNum = Math.max(0, Math.min(100, metrics.whiteRatio * 100));
+    const blackPctNum = Math.max(0, Math.min(100, metrics.blackRatio * 100));
+    this.whitePctVal.textContent = `白 ${whitePctNum.toFixed(1)}%`;
+    this.blackPctVal.textContent = `黒 ${blackPctNum.toFixed(1)}%`;
+    this.turfWhiteBar.style.width = `${whitePctNum.toFixed(1)}%`;
+    this.turfBlackBar.style.width = `${blackPctNum.toFixed(1)}%`;
+
+    const inkPct = Math.max(
+      0,
+      Math.min(100, Math.round(metrics.playerUnit.ink)),
+    );
+    this.inkFillBar.style.width = `${inkPct}%`;
+    this.inkFillBar.classList.toggle('hud-ink-fill-low', inkPct < 25);
+    this.inkTextVal.textContent = `${inkPct}%`;
+
+    const badgeText = this.resolveUnitBadge(metrics);
+    this.unitBadgeEl.textContent = badgeText;
+    this.unitBadgeEl.classList.toggle(
+      'hud-unit-badge-active',
+      metrics.playerUnit.swimming && metrics.playerUnit.alive,
+    );
+
+    this.stageBtn.textContent = formatStageButtonLabel(metrics.stageId);
+    this.titleStageSmallBtn.classList.toggle(
+      'hud-stage-option-active',
+      metrics.stageId === 'small',
+    );
+    this.titleStageLargeBtn.classList.toggle(
+      'hud-stage-option-active',
+      metrics.stageId === 'large',
+    );
+
+    this.modeBtn.textContent = this.formatControlMode(metrics.controlMode);
+    this.modeBtn.classList.toggle(
+      'hud-button-active',
+      metrics.controlMode === 'spectate',
+    );
+    this.speedBtn.textContent = `${metrics.simSpeed}x`;
+    this.speedBtn.classList.toggle('hud-button-active', metrics.simSpeed === 2);
     this.qualityBtn.textContent = this.formatQualityLabel(metrics.quality);
     this.pauseBtn.textContent =
       metrics.sceneState === 'paused' ? '再開' : '一時停止';
+    this.pauseBtn.disabled =
+      metrics.sceneState !== 'playing' && metrics.sceneState !== 'paused';
+
+    const showTpsUi =
+      metrics.sceneState === 'playing' && metrics.controlMode === 'manual';
+    this.crosshairEl.classList.toggle('hud-crosshair-hidden', !showTpsUi);
+    this.tpsHintEl.classList.toggle('hud-tps-hint-hidden', !showTpsUi);
+
+    this.feedMetaEl.textContent = `KO ${metrics.totalKOs} / PT ${metrics.researchPts}`;
+    this.renderCommentary(commentary);
 
     if (metrics.sceneState === 'title') {
-      this.overlayEl.classList.remove('hud-overlay-hidden');
+      this.titleOverlayEl.classList.remove('hud-overlay-hidden');
     } else {
-      this.overlayEl.classList.add('hud-overlay-hidden');
+      this.titleOverlayEl.classList.add('hud-overlay-hidden');
+    }
+
+    if (metrics.sceneState === 'gameover' && metrics.matchResult !== null) {
+      this.renderResult(metrics, metrics.matchResult);
+      this.resultOverlayEl.classList.remove('hud-overlay-hidden');
+    } else {
+      this.resultOverlayEl.classList.add('hud-overlay-hidden');
     }
   }
 
+  private resolveUnitBadge(metrics: WorldMetrics): string {
+    if (metrics.sceneState === 'paused') return '一時停止';
+    if (metrics.sceneState === 'gameover') return '終了';
+    if (!metrics.playerUnit.alive) return '復帰待ち';
+    if (metrics.playerUnit.swimming) return '潜伏中';
+    return metrics.controlMode === 'spectate' ? 'AI観戦' : 'TPS';
+  }
+
+  private renderCommentary(commentary: readonly CommentaryEvent[]): void {
+    const recent = commentary.slice(-MAX_FEED_ITEMS);
+    const sig =
+      recent.length === 0
+        ? 'empty'
+        : recent.map((e) => `${e.id}:${e.text}`).join('|');
+    if (sig === this.lastFeedSignature) {
+      return;
+    }
+    this.lastFeedSignature = sig;
+
+    this.feedListEl.replaceChildren();
+    if (recent.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'hud-feed-item';
+      const timeSpan = document.createElement('span');
+      timeSpan.className = 'hud-feed-time';
+      timeSpan.textContent = '--:--';
+      const textSpan = document.createElement('span');
+      textSpan.className = 'hud-feed-text';
+      textSpan.textContent = '試合開始を待機中';
+      li.append(timeSpan, textSpan);
+      this.feedListEl.append(li);
+      return;
+    }
+
+    for (const ev of recent) {
+      const li = document.createElement('li');
+      li.className = 'hud-feed-item';
+      const timeSpan = document.createElement('span');
+      timeSpan.className = 'hud-feed-time';
+      timeSpan.textContent = formatEventTime(ev.timeSec);
+      const textSpan = document.createElement('span');
+      textSpan.className = 'hud-feed-text';
+      textSpan.textContent = ev.text;
+      li.append(timeSpan, textSpan);
+      this.feedListEl.append(li);
+    }
+  }
+
+  private renderResult(metrics: WorldMetrics, result: MatchResult): void {
+    this.resultWinnerEl.textContent = formatWinnerLabel(result);
+    this.resultWhitePctEl.textContent = `白 ${formatRatioPercent(result.whiteRatio)}`;
+    this.resultBlackPctEl.textContent = `黒 ${formatRatioPercent(result.blackRatio)}`;
+    this.resultWhiteBar.style.width = formatRatioPercent(result.whiteRatio);
+    this.resultBlackBar.style.width = formatRatioPercent(result.blackRatio);
+    this.resultKdEl.textContent = `${result.playerKills} / ${result.playerDeaths}`;
+    this.resultPaintedEl.textContent = `${result.playerPainted} マス`;
+    this.resultRewardEl.textContent = `+${result.rewardPts} PT`;
+    this.resultRecordEl.textContent = `${metrics.wins}勝 / ${metrics.researchPts} PT`;
+  }
+
   setHasSaved(hasSaved: boolean): void {
-    this.overlayLoadBtn.disabled = !hasSaved;
+    this.titleLoadBtn.disabled = !hasSaved;
   }
 
   showToast(message: string): void {
     this.toastEl.textContent = message;
+    this.toastEl.classList.remove('hud-status-toast-hidden');
     if (this.toastTimer !== null) {
       window.clearTimeout(this.toastTimer);
     }
     this.toastTimer = window.setTimeout(() => {
-      this.toastEl.textContent = '稼働モニタ正常';
+      this.toastEl.classList.add('hud-status-toast-hidden');
       this.toastTimer = null;
-    }, 2600);
+    }, 2400);
+  }
+
+  private formatControlMode(mode: ControlMode): string {
+    return mode === 'spectate' ? 'AI観戦' : '手動';
   }
 
   private formatQualityLabel(quality: QualityLevel): string {

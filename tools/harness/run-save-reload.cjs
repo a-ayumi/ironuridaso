@@ -6,6 +6,8 @@ const {
   attachErrorCollector,
 } = require('./lib/server.cjs');
 
+const SAVE_KEY = 'ironuridaso_save_v1';
+
 async function main() {
   const distDir = process.argv[2] || '.tmp/verify-dist';
   const srv = await startStaticServer(distDir);
@@ -17,7 +19,9 @@ async function main() {
     });
     const errors = attachErrorCollector(page);
 
-    await page.goto(`http://127.0.0.1:${srv.port}/?seed=42&autostart=1`);
+    await page.goto(
+      `http://127.0.0.1:${srv.port}/?seed=42&autostart=1&mode=spectate&stage=large`,
+    );
     await page.waitForFunction(() => Boolean(window.__game), null, {
       timeout: 30000,
     });
@@ -25,7 +29,7 @@ async function main() {
     const before = await page.evaluate(() => {
       const g = window.__game;
       g.setRenderEnabled(false);
-      g.fastForward(30);
+      g.fastForward(20);
       const saved = g.save();
       return { saved, state: g.state() };
     });
@@ -34,7 +38,10 @@ async function main() {
       throw new Error('セーブ保存が false を返しました');
     }
 
-    await page.reload();
+    // 別ステージ(small)でリロードしてから large のセーブが正しく復元されることも確認
+    await page.goto(
+      `http://127.0.0.1:${srv.port}/?seed=42&autostart=1&mode=spectate&stage=small`,
+    );
     await page.waitForFunction(() => Boolean(window.__game), null, {
       timeout: 30000,
     });
@@ -51,45 +58,93 @@ async function main() {
     }
 
     const mismatch = [];
+    if (before.state.stageId !== 'large' || after.state.stageId !== 'large') {
+      mismatch.push(
+        `stageId 不一致 (before=${before.state.stageId}, after=${after.state.stageId})`,
+      );
+    }
     if (before.state.seed !== after.state.seed) {
       mismatch.push(
         `seed 不一致 (${before.state.seed} !== ${after.state.seed})`,
       );
     }
-    if (before.state.collected !== after.state.collected) {
-      mismatch.push(
-        `collected 不一致 (${before.state.collected} !== ${after.state.collected})`,
-      );
-    }
     if (
-      Math.round(before.state.elapsedSec * 10) !==
-      Math.round(after.state.elapsedSec * 10)
+      Math.round(before.state.elapsedSec * 100) !==
+      Math.round(after.state.elapsedSec * 100)
     ) {
       mismatch.push(
         `elapsedSec 不一致 (${before.state.elapsedSec} !== ${after.state.elapsedSec})`,
       );
     }
+    if (before.state.whiteCount !== after.state.whiteCount) {
+      mismatch.push(
+        `whiteCount 不一致 (${before.state.whiteCount} !== ${after.state.whiteCount})`,
+      );
+    }
+    if (before.state.blackCount !== after.state.blackCount) {
+      mismatch.push(
+        `blackCount 不一致 (${before.state.blackCount} !== ${after.state.blackCount})`,
+      );
+    }
     if (
-      Math.abs(before.state.actorPos.x - after.state.actorPos.x) > 0.001 ||
-      Math.abs(before.state.actorPos.z - after.state.actorPos.z) > 0.001
+      Math.abs(before.state.playerUnit.x - after.state.playerUnit.x) > 0.001 ||
+      Math.abs(before.state.playerUnit.z - after.state.playerUnit.z) > 0.001
     ) {
-      mismatch.push('actorPos 不一致');
+      mismatch.push(
+        `playerUnit 位置不一致 (${before.state.playerUnit.x},${before.state.playerUnit.z}) !== (${after.state.playerUnit.x},${after.state.playerUnit.z})`,
+      );
     }
 
-    // 破損・改ざんセーブデータに対する安全フォールバックを検証
-    await page.evaluate(() => {
+    // 1. 不正スキーマ (v3 破損データ) 拒否
+    await page.evaluate((key) => {
       window.localStorage.setItem(
-        'ws_anti_gs_save_v1',
-        JSON.stringify({ version: 1, seed: -999, broken: true }),
+        key,
+        JSON.stringify({
+          version: 3,
+          stageId: 'large',
+          seed: -999,
+          broken: true,
+        }),
       );
-    });
+    }, SAVE_KEY);
     await page.reload();
     await page.waitForFunction(() => Boolean(window.__game), null, {
       timeout: 30000,
     });
     const corruptCheck = await page.evaluate(() => window.__game.loadSaved());
     if (corruptCheck.ok) {
-      mismatch.push('破損セーブデータが誤って受理されました');
+      mismatch.push('破損セーブデータ(不正スキーマ v3)が誤って受理されました');
+    }
+
+    // 2. 旧バージョン (v2) セーブ拒否
+    await page.evaluate((key) => {
+      window.localStorage.setItem(
+        key,
+        JSON.stringify({ version: 2, seed: 42, elapsedSec: 10 }),
+      );
+    }, SAVE_KEY);
+    await page.reload();
+    await page.waitForFunction(() => Boolean(window.__game), null, {
+      timeout: 30000,
+    });
+    const legacyCheck = await page.evaluate(() => window.__game.loadSaved());
+    if (legacyCheck.ok) {
+      mismatch.push('旧バージョン(v2)セーブデータが誤って受理されました');
+    }
+
+    // 3. 構文破損 JSON 拒否
+    await page.evaluate((key) => {
+      window.localStorage.setItem(key, '{invalid-json');
+    }, SAVE_KEY);
+    await page.reload();
+    await page.waitForFunction(() => Boolean(window.__game), null, {
+      timeout: 30000,
+    });
+    const invalidJsonCheck = await page.evaluate(() =>
+      window.__game.loadSaved(),
+    );
+    if (invalidJsonCheck.ok) {
+      mismatch.push('構文破損 JSON が誤って受理されました');
     }
 
     if (errors.length > 0) {
@@ -102,7 +157,7 @@ async function main() {
       process.exitCode = 1;
     } else {
       console.log(
-        `[verify:save] 成功: 保存・復元一致 (collected=${after.state.collected}, elapsed=${after.state.elapsedSec}s) および破損データ拒否を確認`,
+        `[verify:save] 成功: large(24x24) 保存・復元一致 (stageId=${after.state.stageId}, seed=${after.state.seed}, elapsed=${after.state.elapsedSec}s, white=${after.state.whiteCount}, black=${after.state.blackCount}, player=(${after.state.playerUnit.x.toFixed(2)},${after.state.playerUnit.z.toFixed(2)})) および破損・旧v2 JSON 拒否を確認`,
       );
     }
   } finally {

@@ -1,8 +1,38 @@
 export type QualityLevel = 'high' | 'low';
+export type TeamId = 'white' | 'black';
+export type ControlMode = 'manual' | 'spectate';
+export type StageId = 'small' | 'large';
+
+export interface StagePreset {
+  readonly id: StageId;
+  readonly label: string;
+  readonly width: number;
+  readonly height: number;
+  readonly durationSec: number;
+}
+
+export const STAGE_PRESETS: Record<StageId, StagePreset> = {
+  small: {
+    id: 'small',
+    label: '小 16x16 (60s)',
+    width: 16,
+    height: 16,
+    durationSec: 60,
+  },
+  large: {
+    id: 'large',
+    label: '大 24x24 (90s)',
+    width: 24,
+    height: 24,
+    durationSec: 90,
+  },
+} as const;
+
+export const DEFAULT_STAGE_ID: StageId = 'large';
 
 export const WORLD_CONFIG = {
-  gridWidth: 12,
-  gridHeight: 12,
+  gridWidth: 16,
+  gridHeight: 16,
   tileSize: 1,
   fixedDt: 1 / 30,
   maxSubstepsPerFrame: 6,
@@ -14,41 +44,57 @@ export const WORLD_CONFIG = {
   dprLow: 1,
 } as const;
 
-export const SIM_CONFIG = {
+export const BATTLE_CONFIG = {
   defaultSeed: 42,
-  actorSpeed: 2.4,
-  initialItemCount: 6,
-  maxItemCount: 6,
-  itemRespawnSec: 6,
-  stuckLimitSec: 3,
+  matchDurationSec: 60,
+  respawnSec: 3,
+  maxHp: 100,
+  maxInk: 100,
+  moveSpeedNormal: 2.5,
+  moveSpeedSwim: 4.2,
+  moveSpeedEnemyInk: 1.2,
+  inkCostPerShot: 7,
+  inkRegenStanding: 8,
+  inkRegenSwim: 38,
+  fireCooldownSec: 0.2,
+  shotSpeed: 10.5,
+  shotRange: 6.2,
+  shotDamage: 26,
+  splashRadius: 1.1,
   maxClimb: 1,
   maxDrop: 2,
-  collectRadius: 0.45,
-  waypointRadius: 0.25,
-  energyDrainPerSec: 1.5,
-  restDurationSec: 2.0,
 } as const;
 
+/**
+ * navGraph 互換用の段差・デフォルトシード参照定数。
+ */
+export const SIM_CONFIG = {
+  defaultSeed: BATTLE_CONFIG.defaultSeed,
+  maxClimb: BATTLE_CONFIG.maxClimb,
+  maxDrop: BATTLE_CONFIG.maxDrop,
+} as const;
+
+/**
+ * 白黒モノクロ MOC（豆腐プロトタイプ風）配色パレット。
+ */
 export const PALETTE = {
-  skyBg: 0x182433,
-  grass: 0x6ca35c,
-  grassAlt: 0x619652,
-  path: 0xc8b18a,
-  stone: 0x89929e,
-  water: 0x4b8fb5,
-  waterBed: 0x355c74,
-  treeTrunk: 0x6d4c3d,
-  treeLeaf: 0x4b8749,
-  treeLeafTop: 0x5da159,
-  rock: 0x767f8c,
-  actorBody: 0xf4e8d1,
-  actorAccent: 0xe89643,
-  actorEye: 0x222a35,
-  orb: 0xffd166,
-  hemiSky: 0xdbeeff,
-  hemiGround: 0x453b31,
-  sunLight: 0xfff3db,
+  skyBg: 0x16181c,
+  floorNeutralA: 0x7a7e85,
+  floorNeutralB: 0x70747b,
+  floorHigh: 0x8a8e96,
+  wallBlock: 0x3b3f47,
+  teamWhiteUnit: 0xf6f7f9,
+  teamWhiteInk: 0xe8ebef,
+  teamWhiteAccent: 0xcbd0d8,
+  teamWhiteNose: 0x1e2127,
+  teamBlackUnit: 0x1b1e23,
+  teamBlackInk: 0x252930,
+  teamBlackAccent: 0x4f5560,
+  teamBlackNose: 0xf2f4f7,
+  hemiSky: 0xffffff,
+  hemiGround: 0x3a3d42,
+  sunLight: 0xffffff,
 } as const;
 
-export const SAVE_KEY = 'ws_anti_gs_save_v1';
-export const SAVE_VERSION = 1;
+export const SAVE_KEY = 'ironuridaso_save_v1';
+export const SAVE_VERSION = 3;
