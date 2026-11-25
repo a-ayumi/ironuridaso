@@ -1,6 +1,18 @@
-import type { ControlMode, QualityLevel, StageId } from '../config/constants';
-import type { GameWorld, WorldMetrics } from '../core/world';
+import type {
+  ControlMode,
+  QualityLevel,
+  SimSpeed,
+  StageId,
+} from '../config/constants';
+import type { CareerState } from '../core/progression';
+import type {
+  BenchmarkReport,
+  GameWorld,
+  QuickMatchSummary,
+  WorldMetrics,
+} from '../core/world';
 import type { DioramaRenderer } from '../render/dioramaRenderer';
+import type { ManagerTab } from '../ui/managerPanel';
 
 export interface GameDebugBridge {
   readonly world: GameWorld;
@@ -13,9 +25,14 @@ export interface GameDebugBridge {
   setRenderEnabled: (enabled: boolean) => void;
   setQuality: (quality: QualityLevel) => void;
   setControlMode: (mode: ControlMode) => void;
-  setSimSpeed: (speed: 1 | 2) => void;
+  setSimSpeed: (speed: SimSpeed) => void;
   setStage: (stageId: StageId) => void;
   getCameraMode: () => 'tps' | 'overview';
+  openManager: (tab?: ManagerTab) => void;
+  closeManager: () => void;
+  career: () => CareerState;
+  benchmark: (matches?: number) => BenchmarkReport;
+  quickMatch: (count?: number) => QuickMatchSummary;
   save: () => boolean;
   loadSaved: () => { ok: true } | { ok: false; error: string };
   exportGraphs: () => { scene: string; actorAi: string };
@@ -34,8 +51,12 @@ export interface DebugBridgeDeps {
   onSetRenderEnabled: (enabled: boolean) => void;
   onSetQuality: (quality: QualityLevel) => void;
   onSetControlMode: (mode: ControlMode) => void;
-  onSetSimSpeed: (speed: 1 | 2) => void;
+  onSetSimSpeed: (speed: SimSpeed) => void;
   onSetStage: (stageId: StageId) => void;
+  onOpenManager: (tab?: ManagerTab) => void;
+  onCloseManager: () => void;
+  onRunBenchmark: (matches?: number) => BenchmarkReport;
+  onQuickMatch: (count?: number) => QuickMatchSummary;
   onSave: () => boolean;
   onLoadSaved: () => { ok: true } | { ok: false; error: string };
 }
@@ -74,13 +95,22 @@ export function attachDebugBridge(deps: DebugBridgeDeps): GameDebugBridge {
     setControlMode: (mode: ControlMode) => {
       deps.onSetControlMode(mode);
     },
-    setSimSpeed: (speed: 1 | 2) => {
+    setSimSpeed: (speed: SimSpeed) => {
       deps.onSetSimSpeed(speed);
     },
     setStage: (stageId: StageId) => {
       deps.onSetStage(stageId);
     },
     getCameraMode: () => deps.renderer.getActiveCameraMode(),
+    openManager: (tab?: ManagerTab) => {
+      deps.onOpenManager(tab);
+    },
+    closeManager: () => {
+      deps.onCloseManager();
+    },
+    career: () => deps.world.getCareer(),
+    benchmark: (matches = 10) => deps.onRunBenchmark(matches),
+    quickMatch: (count = 1) => deps.onQuickMatch(count),
     save: () => deps.onSave(),
     loadSaved: () => deps.onLoadSaved(),
     exportGraphs: () => ({

@@ -2,18 +2,20 @@
 :root {
   --color-bg: #16181c;
   --color-surface: #1d2026;
-  --color-surface-glass: rgba(22, 24, 29, 0.84);
+  --color-surface-deep: #14171c;
+  --color-surface-glass: rgba(22, 24, 29, 0.86);
   --color-surface-elevated: rgba(38, 42, 49, 0.92);
   --color-surface-hover: rgba(56, 61, 71, 0.96);
   --color-surface-active: rgba(246, 247, 249, 0.18);
-  --color-backdrop: rgba(12, 14, 18, 0.74);
+  --color-backdrop: rgba(10, 12, 16, 0.78);
 
   --color-border: rgba(232, 235, 239, 0.22);
-  --color-border-strong: rgba(246, 247, 249, 0.62);
+  --color-border-strong: rgba(246, 247, 249, 0.64);
   --color-border-subtle: rgba(232, 235, 239, 0.12);
 
   --color-text: #f4f6f8;
   --color-text-muted: #aeb4c0;
+  --color-text-dim: #7c8391;
   --color-text-inverse: #14171c;
 
   --color-accent: #f6f7f9;
@@ -29,9 +31,11 @@
   --color-ink-track: rgba(232, 235, 239, 0.16);
   --color-ink-fill: #f0f2f5;
   --color-ink-low: #8f96a3;
-  --color-pill-bg: rgba(246, 247, 249, 0.1);
+  --color-pill-bg: rgba(246, 247, 249, 0.08);
+  --color-pill-strong: rgba(246, 247, 249, 0.15);
   --color-crosshair: rgba(246, 247, 249, 0.86);
   --color-crosshair-outline: rgba(20, 23, 28, 0.78);
+  --color-input-bg: #13161b;
   --color-transparent: transparent;
 
   --space-2xs: 2px;

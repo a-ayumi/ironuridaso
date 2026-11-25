@@ -2,6 +2,7 @@ export type QualityLevel = 'high' | 'low';
 export type TeamId = 'white' | 'black';
 export type ControlMode = 'manual' | 'spectate';
 export type StageId = 'small' | 'large';
+export type SimSpeed = 1 | 2 | 4;
 
 export interface StagePreset {
   readonly id: StageId;
@@ -66,6 +67,38 @@ export const BATTLE_CONFIG = {
 } as const;
 
 /**
+ * 育成・細分化知性・ギア・リーグ・放置収益の定数一元管理。
+ */
+export const PROGRESSION_CONFIG = {
+  minStatLevel: 1,
+  maxStatLevel: 10,
+  minIntelLevel: 0,
+  maxIntelLevel: 10,
+  minGearLevel: 1,
+  maxGearLevel: 10,
+  initialStatCap: 10,
+  maxStatCap: 40,
+  statCapStep: 2,
+  initialIqCap: 16,
+  maxIqCap: 80,
+  iqCapStep: 4,
+  initialPromptSlots: 1,
+  maxPromptSlots: 3,
+  leagueWinsToPromote: 4,
+  maxIdleSeconds: 28_800,
+  lossRewardRate: 0.35,
+  baseStatCapCostCr: 90,
+  statCapCostScaleCr: 55,
+  baseIqCapCostPt: 25,
+  iqCapCostScalePt: 18,
+  promptSlotCostsPt: [0, 35, 80] as readonly number[],
+  baseGearCostCr: 80,
+  gearCostScaleCr: 65,
+  initialCredits: 120,
+  initialResearchPts: 25,
+} as const;
+
+/**
  * navGraph 互換用の段差・デフォルトシード参照定数。
  */
 export const SIM_CONFIG = {
@@ -97,4 +130,4 @@ export const PALETTE = {
 } as const;
 
 export const SAVE_KEY = 'ironuridaso_save_v1';
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;

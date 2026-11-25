@@ -31,9 +31,6 @@ async function main() {
     });
 
     const failures = [];
-    if (errors.length > 0) {
-      failures.push(`ブラウザエラー ${errors.length} 件: ${errors.join('; ')}`);
-    }
 
     for (const item of CHECK_CASES) {
       const metrics = await page.evaluate(({ stage, seed, durationSec }) => {
@@ -95,6 +92,59 @@ async function main() {
       }
     }
 
+    // Stage C: ブラウザ内 benchmark(10) と quickMatch(2) によるキャリア報酬増加検証
+    const stageCCheck = await page.evaluate(() => {
+      const g = window.__game;
+      g.setRenderEnabled(false);
+      const before = g.career();
+      const bench = g.benchmark(10);
+      const quick = g.quickMatch(2);
+      const after = g.career();
+      return { before, bench, quick, after };
+    });
+
+    console.log(
+      `[verify:smoke] benchmark(10): league=${stageCCheck.bench.leagueName} wins=${stageCCheck.bench.wins}/${stageCCheck.bench.matches} winRate=${(stageCCheck.bench.winRate * 100).toFixed(0)}% avgWhite=${(stageCCheck.bench.avgWhiteRatio * 100).toFixed(1)}% avgBlack=${(stageCCheck.bench.avgBlackRatio * 100).toFixed(1)}%`,
+    );
+    console.log(
+      `[verify:smoke] quickMatch(2): wins=${stageCCheck.quick.wins}/${stageCCheck.quick.matches} +CR=${stageCCheck.quick.totalCreditsEarned} +PT=${stageCCheck.quick.totalResearchEarned} credits=${stageCCheck.before.credits}->${stageCCheck.after.credits} researchPts=${stageCCheck.before.researchPts}->${stageCCheck.after.researchPts}`,
+    );
+
+    if (stageCCheck.bench.matches !== 10) {
+      failures.push(
+        `benchmark(10) の試合数が 10 ではありません: ${stageCCheck.bench.matches}`,
+      );
+    }
+    if (
+      stageCCheck.bench.avgWhiteRatio <= 0 ||
+      stageCCheck.bench.avgBlackRatio <= 0
+    ) {
+      failures.push('benchmark(10) の平均塗り率が 0 以下です');
+    }
+    if (stageCCheck.quick.matches !== 2) {
+      failures.push(
+        `quickMatch(2) の試合数が 2 ではありません: ${stageCCheck.quick.matches}`,
+      );
+    }
+    if (stageCCheck.after.credits <= stageCCheck.before.credits) {
+      failures.push(
+        `quickMatch(2) 後に credits が増加していません (${stageCCheck.before.credits} -> ${stageCCheck.after.credits})`,
+      );
+    }
+    if (stageCCheck.after.researchPts <= stageCCheck.before.researchPts) {
+      failures.push(
+        `quickMatch(2) 後に researchPts が増加していません (${stageCCheck.before.researchPts} -> ${stageCCheck.after.researchPts})`,
+      );
+    }
+    if (
+      stageCCheck.after.totalMatches !==
+      stageCCheck.before.totalMatches + 2
+    ) {
+      failures.push(
+        `quickMatch(2) 後の totalMatches 増分が +2 ではありません (${stageCCheck.before.totalMatches} -> ${stageCCheck.after.totalMatches})`,
+      );
+    }
+
     if (errors.length > 0) {
       failures.push(`ブラウザエラー検出: ${errors.join('; ')}`);
     }
@@ -105,7 +155,7 @@ async function main() {
       process.exitCode = 1;
     } else {
       console.log(
-        '[verify:smoke] 成功: small(16x16/60s) と large(24x24/90s) の全ケースで完走・到達率 100%・塗り率バランス正常',
+        '[verify:smoke] 成功: small/large フル試合完走・到達率 100%・benchmark(10)・quickMatch(2) キャリア報酬増加を確認',
       );
     }
   } finally {

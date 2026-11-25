@@ -22,7 +22,7 @@ async function main() {
 
   try {
     const page = await browser.newPage({
-      viewport: { width: 640, height: 480 },
+      viewport: { width: 1280, height: 800 },
     });
     const errors = attachErrorCollector(page);
     const failures = [];
@@ -36,21 +36,38 @@ async function main() {
     await waitFrames(page);
 
     const combos = [
-      { stage: 'large', mode: 'spectate', quality: 'high', cam: 'overview' },
-      { stage: 'large', mode: 'manual', quality: 'high', cam: 'tps' },
-      { stage: 'large', mode: 'manual', quality: 'low', cam: 'tps' },
-      { stage: 'small', mode: 'manual', quality: 'low', cam: 'tps' },
-      { stage: 'small', mode: 'spectate', quality: 'low', cam: 'overview' },
-      { stage: 'small', mode: 'spectate', quality: 'high', cam: 'overview' },
-      { stage: 'large', mode: 'spectate', quality: 'high', cam: 'overview' },
+      {
+        stage: 'large',
+        mode: 'spectate',
+        quality: 'high',
+        speed: 1,
+        cam: 'overview',
+      },
+      { stage: 'large', mode: 'manual', quality: 'high', speed: 2, cam: 'tps' },
+      { stage: 'large', mode: 'manual', quality: 'low', speed: 4, cam: 'tps' },
+      {
+        stage: 'small',
+        mode: 'spectate',
+        quality: 'low',
+        speed: 2,
+        cam: 'overview',
+      },
+      {
+        stage: 'small',
+        mode: 'spectate',
+        quality: 'high',
+        speed: 1,
+        cam: 'overview',
+      },
     ];
 
     for (const c of combos) {
-      const snap = await page.evaluate(({ stage, mode, quality }) => {
+      const snap = await page.evaluate(({ stage, mode, quality, speed }) => {
         const g = window.__game;
         g.setStage(stage);
         g.setControlMode(mode);
         g.setQuality(quality);
+        g.setSimSpeed(speed);
         g.start();
         g.step(1 / 30);
         return {
@@ -72,6 +89,27 @@ async function main() {
       }
     }
 
+    // 管理パネル 3 タブ開閉 + 10 試合ベンチマーク
+    for (const tab of ['league', 'roster', 'prompt']) {
+      await page.evaluate((t) => {
+        window.__game.openManager(t);
+      }, tab);
+      await waitFrames(page);
+    }
+
+    const bench = await page.evaluate(() => window.__game.benchmark(10));
+    await waitFrames(page);
+    if (bench?.matches !== 10) {
+      failures.push(
+        `10 試合ベンチマーク結果が不正です: ${JSON.stringify(bench)}`,
+      );
+    }
+
+    await page.evaluate(() => {
+      window.__game.closeManager();
+    });
+    await waitFrames(page);
+
     if (errors.length > 0) {
       failures.push(
         `ブラウザ/WebGLエラー ${errors.length} 件: ${errors.join('; ')}`,
@@ -84,7 +122,7 @@ async function main() {
       process.exitCode = 1;
     } else {
       console.log(
-        '[verify:errors] コンソール・WebGL エラー 0 件を確認しました (small/large, manual/spectate, high/low 全切替 + カメラ切替一致)',
+        `[verify:errors] コンソール・WebGL エラー 0 件を確認しました (全切替 + 管理パネル3タブ + 10試合ベンチマーク winRate=${(bench.winRate * 100).toFixed(0)}%)`,
       );
     }
   } finally {

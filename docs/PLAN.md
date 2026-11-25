@@ -13,14 +13,14 @@
 | 段 | 中身 | 状態 | PR / 備考 |
 |---|---|---|---|
 | A | 土台（環境構築・Harness・Loop・Graph・最小ジオラマ・セキュリティ検査・GitHub Pages CI） | 済み | 初期構築＋Step 0 |
-| B | 見本を 1 つ（白黒 MOC 2 vs 2 塗り・潜伏・撃破バトル＋Stage B-2 大小2ステージ・手動TPS＆観戦俯瞰） | 済み | 16x16(60s)/24x24(90s)・TPS/俯瞰デュアルカメラ・全ゲート合格・`gh-pages` 公開済み |
-| C | 遊びの中心（能力ポイント配分・オフラインAI思考プロンプト育成・D〜S 自動リーグ昇格） | 未着手 | 次の着手対象 |
-| D | 見た目を見本に寄せる（インク表現・飛沫・潜伏演出・スマホ操作性強化） | 未着手 | |
+| B | 見本を 1 つ（白黒 MOC 2 vs 2 塗り・潜伏・撃破バトル＋Stage B-2 大小2ステージ・手動TPS＆観戦俯瞰） | 済み | 16x16(60s)/24x24(90s)・TPS/俯瞰デュアルカメラ・全ゲート合格 |
+| C | 遊びの中心（能力＆ギア育成・細分化8知性自由再配分・IF-THEN作戦プロンプト・D〜S自動リーグ・放置収益） | 済み | SaveSchema v4・10試合勝率テスト・全ゲート合格・`gh-pages` 公開済み |
+| D | 見た目を見本に寄せる（インク表現・飛沫・潜伏演出・スマホ操作性強化） | 未着手 | 次の着手対象 |
 | E | 調整と公開（早送り勝率/知性差計測・GitHub Pages リリース） | 未着手 | |
 
 ## 公開状況
 - **公開 URL**: `https://a-ayumi.github.io/ironuridaso/`（2026-11-25 公開確認済み、HTTP 200・HTTPS 強制）
-- **公開方式**: `gh-pages` ブランチ（`/` ルート配信・`dist/` のみ＋`.nojekyll`）で Stage B-2 白黒 MOC（大小2ステージ・手動 TPS＋観戦俯瞰）を公開済み
+- **公開方式**: `gh-pages` ブランチ（`/` ルート配信・`dist/` のみ＋`.nojekyll`）で Stage C（白黒 MOC＋能力/ギア育成・細分化8知性・IF-THEN作戦プロンプト・D〜Sリーグ・放置収益）を公開済み
 - **今後の自動化**: `main` ブランチのソースおよび `.github/workflows/deploy.yml` による GitHub Actions 自動デプロイは、`gh` トークンへ `workflow` スコープ追加後に push して切替予定
 
 ## まだマージされていない PR
@@ -34,18 +34,30 @@
 - （2026-11-20）ゲーム方向性：豆腐プロトタイプ着想のオリジナル陣取りアクション（斜め見下ろし 2 vs 2）＋ 能力＆オフラインAI思考プロンプト育成 × 自動リーグ昇格の両軸とする
 - （2026-11-25）Stage B 見本は世界観なし白黒モノクロ MOC（16x16 点対称アリーナ、白 2 vs 黒 2、60 秒陣取り、手動操作/AI 観戦切替、Stage C 育成型 `AgentProfile` 先行組み込み）で検証完了
 - （2026-11-25）Stage B-2 調整：1x 速度をじっくり見やすく調整（通常 2.5 / 潜伏 4.2 / 敵インク 1.2）、大小 2 ステージ選択制（`small` 16x16・60s / `large` 24x24・90s、デフォルト `large`）、手動参戦時は 3D 背後 TPS カメラ＋照準リング・クロスヘア、AI 観戦時は全体俯瞰カメラへ自動切替するデュアルカメラ構成を採用
+- （2026-11-25）Stage C 完了：白黒 MOC のまま基礎能力4項目・ギア4部位・細分化8知性パラメータ（上限内無料再配分＋4種プリセット）・IF-THEN 作戦プロンプト（1〜3枠）・D〜S 5段階自動昇格リーグ（各4勝昇格）・10試合勝率テスト（前回比差分表示）・最大8時間クランプ放置収益・SaveSchema v4・1x/2x/4x 倍速を実装・公開
 
 ## 測った数
-- （2026-11-25 / Stage B-2）`verify:smoke`（大小 2 ステージ AI 観戦フル試合計測）:
-  - `small`（16x16・60s）seed `42`: `elapsedSec=60`, `sceneState=gameover`, 白 `50.4%` vs 黒 `45.5%`（勝者: `white`, KOs `10`, `reachableRatio=1`, `flatCutCount=0`）
-  - `large`（24x24・90s）seed `42`: `elapsedSec=90`, `sceneState=gameover`, 白 `42.4%` vs 黒 `48.2%`（勝者: `black`, KOs `13`, `reachableRatio=1`, `flatCutCount=0`）
-  - `large`（24x24・90s）seed `77`: `elapsedSec=90`, `sceneState=gameover`, 白 `63.4%` vs 黒 `32.1%`（勝者: `white`, KOs `12`, `reachableRatio=1`, `flatCutCount=0`）
-- （2026-11-25 / Stage B-2）`verify:save`（`large` 24x24・20 秒早送り後セーブ＆別ステージロード経由復元、`ironuridaso_save_v1` v3）: `stageId=large`, `seed=42`, `elapsed=20.2333s`, `whiteCount=152`, `blackCount=237`, `playerUnit=(6.79, 17.29)` 完全一致、破損 v3・旧 v2・構文破損 JSON の 3 パターン安全拒否を確認
-- （2026-11-25 / Stage B-2）`verify:errors`: コンソール・WebGL エラー 0 件（`small`/`large`、`manual`/`spectate`、`high`/`low` 全切替＋カメラ種別 `'tps'`/`'overview'` 一致確認）
-- （2026-11-25 / Stage B-2）`verify:capture`: 手動 TPS（15s 経過）PC(1280x800)/モバイル(390x844) および AI 観戦俯瞰（30s 経過）PC/モバイルの計 4 枚を直接目視確認（TPS での自機・照準リング・クロスヘア・前方戦場・モバイル旋回UI、俯瞰での 24x24 全体フィットと HUD 非重複を確認）
-- （2026-11-25 / Stage B-2）`vitest run`: 9/9 テスト通過（`small`/`large` 両ステージの通常歩幅 `1/30` 秒 vs 早送り `0.5` 秒完全一致、SaveSchema v3 検査、複数シード完走、`flatCutCount=0`）
-- （2026-11-25 / Stage B-2）`graph:build` / `graph:check`: 14 TSモジュール / 7 管理ドキュメント / 56 エッジ / 循環依存 0 件 / リンク切れ 0 件（`depcruise`: 16モジュール・33依存・違反 0 件、`verify:security`: 公開対象 41 件・違反 0 件）
-- （2026-11-25 / Stage B 初版）16x16 60s 3シード完走（seed42 白58.2%/黒35.3%、seed77 白58.2%/黒38.9%、seed101 白29.1%/黒67.6%）、`vitest` 6/6 通過
+- （2026-11-25 / Stage C 難易度カーブ改修後）D〜S リーグ難易度カーブ実測値（各 10 試合 `runBenchmark(10)`、敵能力合計 `8 < 9 < 20 < 28 < 32`・IQ 合計 `10 < 16 < 40 < 56 < 68`・プロンプト `0 <= 1 <= 2 <= 2 <= 3`）:
+  - 初期キャリア vs `D ルーキー`（small 60s）: **60%**（6勝3敗1分、平均白 48.4% vs 黒 46.4%）
+  - 初期キャリア＋無料リスペック（余剰能力＋塗り特化）vs `D ルーキー`: **100%**（10勝0敗、平均白 66.8% vs 黒 28.1%）
+  - 初期キャリア vs `C ブロンズ`（small 60s）: **20%**（2勝8敗、平均白 43.6% vs 黒 52.2%）
+  - 初期キャリア vs `B シルバー`（large 90s）: **0%**（0勝10敗、平均白 12.1% vs 黒 80.3%）
+  - 初期キャリア vs `A ゴールド`（large 90s）: **0%**（0勝10敗、平均白 8.5% vs 黒 85.4%）
+  - 初期キャリア vs `S マスター`（large 90s）: **0%**（0勝10敗、平均白 7.9% vs 黒 83.4%）
+  - 育成済みチーム（能力38 / ギア9 / IQ76 / 3枠）vs `S マスター`（large 90s）: **100%**（10勝0敗、平均白 67.6% vs 黒 28.9%、平均KO 12.8）
+- （2026-11-25 / Stage C）AI 知性・プロンプト勝率差（基礎能力・ギア完全同一条件、Vitest 実測）:
+  - 高 IQ（48pt＋3枠プロンプト）vs 低 IQ（0pt・0枠）: `small` 12 試合 **12勝0敗（勝率 100%、平均白 68.9% vs 黒 26.7%）**、`large` 10 試合 **10勝0敗（勝率 100%、平均白 75.8% vs 黒 13.8%）**
+- （2026-11-25 / Stage C 改修後）`verify:smoke`（大小 2 ステージ＋ブラウザ内 `benchmark(10)`・`quickMatch(2)`）:
+  - `small`（16x16・60s）seed 42: 白 `50.4%` vs 黒 `46.3%`（winner=`white`, `reach=1`, `flatCut=0`）
+  - `large`（24x24・90s）seed 42: 白 `36.4%` vs 黒 `37.9%`（winner=`black`, `reach=1`, `flatCut=0`） / seed 77: 白 `40.2%` vs 黒 `38.4%`（winner=`white`, `reach=1`, `flatCut=0`）
+  - `benchmark(10)`（D ルーキー）: `6勝3敗1分（勝率 60%、平均白 48.4% vs 黒 46.4%）`
+  - `quickMatch(2)`: `1勝1敗`、`+162 CR` / `+27 研究PT`（`credits: 240 -> 402`, `researchPts: 45 -> 72`）
+- （2026-11-25 / Stage C 改修後）`verify:save`（v4 `large` 20 秒早送り＋IQ 再配分＋プロンプト編集→保存・リロード復元）: `elapsed=20.2s`, `white=164`, `black=197`, W-1/W-2 `intel`・プロンプト完全一致、IQ/能力上限超過改ざん・旧 v3・構文破損 JSON の 4 パターン安全拒否を確認
+- （2026-11-25 / Stage C）`verify:errors`: コンソール・WebGL エラー 0 件（全ステージ/モード/画質/1x-2x-4x 切替＋管理パネル 3 タブ開閉＋10試合ベンチマーク含む）
+- （2026-11-25 / Stage C）`verify:capture`: TPS バトル・AI思考プロンプトタブ・リーグタブの PC(1280x800) / モバイル(390x844) 計 6 枚を直接目視確認（8 知性パラメータ・IF-THEN プロンプト・D〜S リーグ一覧・HUD 重なりなし）
+- （2026-11-25 / Stage C 改修後）`vitest run`: 15/15 通過 / `graph:build`: 16 TSモジュール / 7 管理ドキュメント / 67 エッジ / 循環依存 0 / リンク切れ 0 / `depcruise`: 18 モジュール・43 依存・違反 0 / `verify:security`: 公開対象 43 件・違反 0
+- （2026-11-25 / Stage B-2）大小2ステージ＋デュアルカメラ `verify:smoke`・`verify:save` v3・`vitest` 9/9 通過
+- （2026-11-25 / Stage B 初版）16x16 60s 3シード完走、`vitest` 6/6 通過
 - （2026-11-20 / Stage A）初期土台 `verify:smoke`（120秒）`collected=25`, `reachableRatio=1`, `flatCutCount=0`、`vitest` 7/7 通過
 
 ## 作業の手順メモ（Windows / PowerShell）

@@ -29,16 +29,25 @@ async function main() {
     const before = await page.evaluate(() => {
       const g = window.__game;
       g.setRenderEnabled(false);
+      // IQ 再配分・プロンプト編集 + 試合途中 20 秒早送り
+      g.world.applyPreset('w1', 'ambush');
+      g.world.applyPreset('w2', 'center');
+      g.world.updatePrompt('w1', 0, {
+        when: 'losing_turf',
+        action: 'paint_unpainted',
+        enabled: true,
+      });
       g.fastForward(20);
       const saved = g.save();
-      return { saved, state: g.state() };
+      const rawJson = window.localStorage.getItem('ironuridaso_save_v1');
+      return { saved, state: g.state(), career: g.career(), rawJson };
     });
 
-    if (!before.saved) {
-      throw new Error('セーブ保存が false を返しました');
+    if (!before.saved || !before.rawJson) {
+      throw new Error('セーブ保存が false または localStorage 空でした');
     }
 
-    // 別ステージ(small)でリロードしてから large のセーブが正しく復元されることも確認
+    // 別ステージ(small)でリロードしてから large + 育成状態を復元検証
     await page.goto(
       `http://127.0.0.1:${srv.port}/?seed=42&autostart=1&mode=spectate&stage=small`,
     );
@@ -50,7 +59,7 @@ async function main() {
       const g = window.__game;
       g.setRenderEnabled(false);
       const loadRes = g.loadSaved();
-      return { loadRes, state: g.state() };
+      return { loadRes, state: g.state(), career: g.career() };
     });
 
     if (!after.loadRes.ok) {
@@ -90,37 +99,72 @@ async function main() {
       Math.abs(before.state.playerUnit.x - after.state.playerUnit.x) > 0.001 ||
       Math.abs(before.state.playerUnit.z - after.state.playerUnit.z) > 0.001
     ) {
-      mismatch.push(
-        `playerUnit 位置不一致 (${before.state.playerUnit.x},${before.state.playerUnit.z}) !== (${after.state.playerUnit.x},${after.state.playerUnit.z})`,
-      );
+      mismatch.push('playerUnit 位置不一致');
+    }
+    if (
+      JSON.stringify(before.career.members[0].intel) !==
+      JSON.stringify(after.career.members[0].intel)
+    ) {
+      mismatch.push('W-1 intel 再配分状態が不一致');
+    }
+    if (
+      JSON.stringify(before.career.members[1].intel) !==
+      JSON.stringify(after.career.members[1].intel)
+    ) {
+      mismatch.push('W-2 intel 再配分状態が不一致');
+    }
+    if (
+      JSON.stringify(before.career.members[0].prompts[0]) !==
+      JSON.stringify(after.career.members[0].prompts[0])
+    ) {
+      mismatch.push('W-1 プロンプト編集状態が不一致');
     }
 
-    // 1. 不正スキーマ (v3 破損データ) 拒否
-    await page.evaluate((key) => {
-      window.localStorage.setItem(
-        key,
-        JSON.stringify({
-          version: 3,
-          stageId: 'large',
-          seed: -999,
-          broken: true,
-        }),
-      );
-    }, SAVE_KEY);
+    // 1. v4 改ざんデータ: IQ ポイント上限超過の拒否
+    const parsedValid = JSON.parse(before.rawJson);
+    const iqOverflow = structuredClone(parsedValid);
+    iqOverflow.career.members[0].intel.clusterScan = 10;
+    iqOverflow.career.members[0].intel.highGroundFocus = 10;
+    iqOverflow.career.members[0].intel.flankStealth = 10;
+    await page.evaluate(
+      ({ key, payload }) => {
+        window.localStorage.setItem(key, JSON.stringify(payload));
+      },
+      { key: SAVE_KEY, payload: iqOverflow },
+    );
     await page.reload();
     await page.waitForFunction(() => Boolean(window.__game), null, {
       timeout: 30000,
     });
-    const corruptCheck = await page.evaluate(() => window.__game.loadSaved());
-    if (corruptCheck.ok) {
-      mismatch.push('破損セーブデータ(不正スキーマ v3)が誤って受理されました');
+    const iqCheck = await page.evaluate(() => window.__game.loadSaved());
+    if (iqCheck.ok) {
+      mismatch.push('IQ ポイント上限超過データが誤って受理されました');
     }
 
-    // 2. 旧バージョン (v2) セーブ拒否
+    // 2. v4 改ざんデータ: 基礎能力ポイント上限超過の拒否
+    const statOverflow = structuredClone(parsedValid);
+    statOverflow.career.members[0].stats.paintPower = 10;
+    statOverflow.career.members[0].stats.combat = 10;
+    await page.evaluate(
+      ({ key, payload }) => {
+        window.localStorage.setItem(key, JSON.stringify(payload));
+      },
+      { key: SAVE_KEY, payload: statOverflow },
+    );
+    await page.reload();
+    await page.waitForFunction(() => Boolean(window.__game), null, {
+      timeout: 30000,
+    });
+    const statCheck = await page.evaluate(() => window.__game.loadSaved());
+    if (statCheck.ok) {
+      mismatch.push('基礎能力ポイント上限超過データが誤って受理されました');
+    }
+
+    // 3. 旧バージョン (v3) セーブ拒否
     await page.evaluate((key) => {
       window.localStorage.setItem(
         key,
-        JSON.stringify({ version: 2, seed: 42, elapsedSec: 10 }),
+        JSON.stringify({ version: 3, stageId: 'large', seed: 42 }),
       );
     }, SAVE_KEY);
     await page.reload();
@@ -129,10 +173,10 @@ async function main() {
     });
     const legacyCheck = await page.evaluate(() => window.__game.loadSaved());
     if (legacyCheck.ok) {
-      mismatch.push('旧バージョン(v2)セーブデータが誤って受理されました');
+      mismatch.push('旧バージョン(v3)セーブデータが誤って受理されました');
     }
 
-    // 3. 構文破損 JSON 拒否
+    // 4. 構文破損 JSON 拒否
     await page.evaluate((key) => {
       window.localStorage.setItem(key, '{invalid-json');
     }, SAVE_KEY);
@@ -157,7 +201,7 @@ async function main() {
       process.exitCode = 1;
     } else {
       console.log(
-        `[verify:save] 成功: large(24x24) 保存・復元一致 (stageId=${after.state.stageId}, seed=${after.state.seed}, elapsed=${after.state.elapsedSec}s, white=${after.state.whiteCount}, black=${after.state.blackCount}, player=(${after.state.playerUnit.x.toFixed(2)},${after.state.playerUnit.z.toFixed(2)})) および破損・旧v2 JSON 拒否を確認`,
+        `[verify:save] 成功: v4(large) IQ再配分・プロンプト・盤面復元一致 (elapsed=${after.state.elapsedSec}s, white=${after.state.whiteCount}, black=${after.state.blackCount}) および上限超過・旧v3・破損JSON拒否を確認`,
       );
     }
   } finally {

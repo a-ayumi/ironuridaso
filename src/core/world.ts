@@ -2,8 +2,10 @@ import {
   BATTLE_CONFIG,
   type ControlMode,
   DEFAULT_STAGE_ID,
+  PROGRESSION_CONFIG,
   type QualityLevel,
   SAVE_VERSION,
+  type SimSpeed,
   STAGE_PRESETS,
   type StageId,
   type TeamId,
@@ -18,14 +20,42 @@ import {
   teamToPaint,
 } from './arenaMap';
 import {
-  type AgentProfile,
   type AiUnitView,
-  createDefaultRoster,
+  type BattleAiContext,
   decideAiCommand,
   type UnitCommand,
 } from './battleAi';
 import { canStep, type GridPoint, getCell } from './navGraph';
 import { createRng, type Prng } from './prng';
+import {
+  type AgentProfile,
+  adjustMemberIntel,
+  adjustMemberStat,
+  applyIntelPreset,
+  buildLeagueEnemyProfiles,
+  buildTeamProfilesFromCareer,
+  buyIqCap,
+  buyPromptSlot,
+  buyStatCap,
+  type CareerState,
+  calcIdleCredits,
+  cloneCareer,
+  computeEffectiveParams,
+  createInitialCareer,
+  type EffectiveUnitParams,
+  type GearSlot,
+  getLeagueDefinition,
+  type IntelKey,
+  type IntelPresetId,
+  LEAGUES,
+  type MemberId,
+  type PromptRule,
+  resetMemberIntel,
+  resetMemberStats,
+  type StatKey,
+  setPromptRule,
+  upgradeGear,
+} from './progression';
 import { parseSaveData, type SaveData } from './saveSchema';
 import {
   ACTOR_AI_DEFINITION,
@@ -79,10 +109,52 @@ export interface MatchResult {
   readonly winner: TeamId | 'draw';
   readonly whiteRatio: number;
   readonly blackRatio: number;
+  readonly rewardCredits: number;
   readonly rewardPts: number;
+  readonly promoted: boolean;
+  readonly leagueName: string;
   readonly playerKills: number;
   readonly playerDeaths: number;
   readonly playerPainted: number;
+}
+
+export interface QuickMatchEntry {
+  readonly seed: number;
+  readonly stageId: StageId;
+  readonly winner: TeamId | 'draw';
+  readonly whiteRatio: number;
+  readonly blackRatio: number;
+  readonly rewardCredits: number;
+  readonly rewardResearchPts: number;
+  readonly promoted: boolean;
+  readonly leagueNameAfter: string;
+}
+
+export interface QuickMatchSummary {
+  readonly matches: number;
+  readonly wins: number;
+  readonly losses: number;
+  readonly draws: number;
+  readonly totalCreditsEarned: number;
+  readonly totalResearchEarned: number;
+  readonly promotedCount: number;
+  readonly currentLeagueIndex: number;
+  readonly currentLeagueName: string;
+  readonly results: readonly QuickMatchEntry[];
+}
+
+export interface BenchmarkReport {
+  readonly matches: number;
+  readonly wins: number;
+  readonly losses: number;
+  readonly draws: number;
+  readonly winRate: number;
+  readonly avgWhiteRatio: number;
+  readonly avgBlackRatio: number;
+  readonly avgKOs: number;
+  readonly stageId: StageId;
+  readonly leagueIndex: number;
+  readonly leagueName: string;
 }
 
 export interface WorldMetrics {
@@ -96,7 +168,7 @@ export interface WorldMetrics {
   readonly stepCount: number;
   readonly sceneState: SceneState;
   readonly controlMode: ControlMode;
-  readonly simSpeed: 1 | 2;
+  readonly simSpeed: SimSpeed;
   readonly quality: QualityLevel;
   readonly reachableRatio: number;
   readonly flatCutCount: number;
@@ -107,7 +179,12 @@ export interface WorldMetrics {
   readonly totalKOs: number;
   readonly matchCount: number;
   readonly wins: number;
+  readonly credits: number;
   readonly researchPts: number;
+  readonly leagueIndex: number;
+  readonly leagueName: string;
+  readonly leagueWins: number;
+  readonly leagueWinsRequired: number;
   readonly playerUnit: {
     readonly x: number;
     readonly z: number;
@@ -128,9 +205,12 @@ interface InternalUnit {
   readonly team: TeamId;
   readonly isPlayerSlot: boolean;
   readonly profile: AgentProfile;
+  readonly effective: EffectiveUnitParams;
   readonly spawnPoint: GridPoint;
   x: number;
   z: number;
+  vx: number;
+  vz: number;
   yaw: number;
   hp: number;
   maxHp: number;
@@ -168,7 +248,7 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 /**
- * 描画エンジン・DOMに依存しない純粋 TypeScript の 2 vs 2 陣取りバトル核。
+ * 描画エンジン・DOMに依存しない純粋 TypeScript の 2 vs 2 陣取りバトル＋育成リーグ核。
  * 固定歩幅 fixedDt（1/30秒）でサブステップ実行し、通常実行と早送りの結果を完全一致させる。
  */
 export class GameWorld {
@@ -176,11 +256,13 @@ export class GameWorld {
   quality: QualityLevel;
   stageId: StageId;
   controlMode: ControlMode = 'manual';
-  simSpeed: 1 | 2 = 1;
+  simSpeed: SimSpeed = 1;
   rng: Prng;
   readonly sceneGraph: StateGraph<SceneState, SceneEvent>;
   readonly actorGraph: StateGraph<ActorAiState, ActorAiEvent>;
 
+  private career: CareerState;
+  private customRoster: readonly AgentProfile[] | null = null;
   private arena: ArenaMap;
   private units: InternalUnit[] = [];
   private projectiles: InternalProjectile[] = [];
@@ -192,14 +274,12 @@ export class GameWorld {
   private stepCount = 0;
   private substepAccumulator = 0;
 
-  private matchCount = 0;
-  private wins = 0;
-  private researchPts = 0;
   private totalKOs = 0;
   private matchResult: MatchResult | null = null;
   private currentLeader: TeamId | null = null;
   private lastLeadEventSec = -10;
   private endgameAnnounced = false;
+  private quickMatchNonce = 0;
 
   private playerInput: UnitCommand = {
     moveX: 0,
@@ -218,6 +298,7 @@ export class GameWorld {
     this.seed = seed >>> 0;
     this.quality = quality;
     this.stageId = stageId;
+    this.career = createInitialCareer(Date.now());
     this.rng = createRng(this.seed);
     this.arena = createArenaByStage(this.stageId);
     this.sceneGraph = new StateGraph(GAME_SCENE_DEFINITION);
@@ -226,7 +307,7 @@ export class GameWorld {
   }
 
   /**
-   * 進行実績（試合数・勝利数・研究PT・累計KO）を含めて完全に初期化する。
+   * 進行実績（キャリア・リーグ・育成・累計KO）を含めて完全に初期化する。
    */
   reset(
     seed: number = this.seed,
@@ -234,15 +315,15 @@ export class GameWorld {
     stageId: StageId = this.stageId,
   ): void {
     this.quality = quality;
-    this.matchCount = 0;
-    this.wins = 0;
-    this.researchPts = 0;
+    this.career = createInitialCareer(Date.now());
+    this.customRoster = null;
     this.totalKOs = 0;
+    this.quickMatchNonce = 0;
     this.resetMatch(seed, stageId);
   }
 
   /**
-   * 累計実績を保持したままアリーナと試合状態を新しいシード・ステージで初期化する。
+   * キャリア状態を保持したままアリーナと試合状態を新しいシード・ステージで初期化する。
    */
   resetMatch(seed: number = this.seed, stageId: StageId = this.stageId): void {
     this.seed = seed >>> 0;
@@ -254,7 +335,7 @@ export class GameWorld {
     this.sceneGraph.send('READY');
     this.actorGraph.reset();
 
-    const roster = createDefaultRoster();
+    const roster = this.resolveActiveRoster();
     let whiteIdx = 0;
     let blackIdx = 0;
     this.units = roster.map((profile, idx) => {
@@ -272,9 +353,12 @@ export class GameWorld {
         team: profile.team,
         isPlayerSlot: idx === 0,
         profile,
+        effective: computeEffectiveParams(profile),
         spawnPoint,
         x: spawnPoint.x,
         z: spawnPoint.z,
+        vx: 0,
+        vz: 0,
         yaw: initialYaw,
         hp: BATTLE_CONFIG.maxHp,
         maxHp: BATTLE_CONFIG.maxHp,
@@ -313,6 +397,22 @@ export class GameWorld {
     };
   }
 
+  private resolveActiveRoster(): readonly AgentProfile[] {
+    if (this.customRoster && this.customRoster.length === 4) {
+      return this.customRoster;
+    }
+    const whites = buildTeamProfilesFromCareer(this.career);
+    const blacks = buildLeagueEnemyProfiles(this.career.leagueIndex);
+    return [whites[0], whites[1], blacks[0], blacks[1]];
+  }
+
+  /**
+   * 検証・ベンチマーク用にカスタム 4 体ロスターを差し込む（null でキャリア準拠へ戻す）。
+   */
+  setCustomRoster(profiles: readonly AgentProfile[] | null): void {
+    this.customRoster = profiles ? [...profiles] : null;
+  }
+
   /**
    * ステージを切り替えて新しい試合状態へ初期化する。
    */
@@ -330,6 +430,177 @@ export class GameWorld {
 
   private getMaxMatchSteps(): number {
     return Math.round(this.getMatchDurationSec() / WORLD_CONFIG.fixedDt);
+  }
+
+  getCareer(): CareerState {
+    return cloneCareer(this.career);
+  }
+
+  applyCareerMutation(fn: (career: CareerState) => void): CareerState {
+    fn(this.career);
+    return this.getCareer();
+  }
+
+  adjustStat(memberId: MemberId, key: StatKey, delta: number): boolean {
+    return adjustMemberStat(this.career, memberId, key, delta);
+  }
+
+  resetStats(memberId: MemberId): boolean {
+    return resetMemberStats(this.career, memberId);
+  }
+
+  adjustIntel(memberId: MemberId, key: IntelKey, delta: number): boolean {
+    return adjustMemberIntel(this.career, memberId, key, delta);
+  }
+
+  resetIntel(memberId: MemberId): boolean {
+    return resetMemberIntel(this.career, memberId);
+  }
+
+  applyPreset(memberId: MemberId, preset: IntelPresetId): boolean {
+    return applyIntelPreset(this.career, memberId, preset);
+  }
+
+  buyStatCap(memberId: MemberId): boolean {
+    return buyStatCap(this.career, memberId);
+  }
+
+  buyIqCap(memberId: MemberId): boolean {
+    return buyIqCap(this.career, memberId);
+  }
+
+  buyPromptSlot(memberId: MemberId): boolean {
+    return buyPromptSlot(this.career, memberId);
+  }
+
+  upgradeGear(memberId: MemberId, slot: GearSlot): boolean {
+    return upgradeGear(this.career, memberId, slot);
+  }
+
+  updatePrompt(
+    memberId: MemberId,
+    slotIndex: number,
+    patch: Partial<PromptRule>,
+  ): boolean {
+    return setPromptRule(this.career, memberId, slotIndex, patch);
+  }
+
+  getPendingIdleCredits(nowMs: number = Date.now()): {
+    readonly credits: number;
+    readonly elapsedSec: number;
+  } {
+    return calcIdleCredits(this.career, nowMs);
+  }
+
+  claimIdleCredits(nowMs: number = Date.now()): {
+    readonly credits: number;
+    readonly elapsedSec: number;
+  } {
+    const idle = calcIdleCredits(this.career, nowMs);
+    if (idle.credits > 0) {
+      this.career.credits += idle.credits;
+    }
+    if (Number.isFinite(nowMs) && nowMs > this.career.lastSavedAtMs) {
+      this.career.lastSavedAtMs = Math.floor(nowMs);
+    }
+    return idle;
+  }
+
+  /**
+   * 現在リーグの対象ステージ・敵チームで試合を開始する。
+   */
+  startLeagueMatch(mode: ControlMode, seed?: number): void {
+    const league = getLeagueDefinition(this.career.leagueIndex);
+    this.controlMode = mode;
+    const nextSeed = seed !== undefined ? seed >>> 0 : (this.seed + 17) >>> 0;
+    this.resetMatch(nextSeed, league.stageId);
+    this.start();
+  }
+
+  /**
+   * 指定試合数をヘッドレス早送りで即消化し、報酬・昇格をキャリアへ反映してサマリーを返す。
+   */
+  simulateQuickMatches(count: number): QuickMatchSummary {
+    const safeCount = clamp(Math.floor(count), 1, 20);
+    const results: QuickMatchEntry[] = [];
+    let wins = 0;
+    let losses = 0;
+    let draws = 0;
+    let totalCreditsEarned = 0;
+    let totalResearchEarned = 0;
+    let promotedCount = 0;
+
+    for (let i = 0; i < safeCount; i++) {
+      this.quickMatchNonce += 1;
+      const league = getLeagueDefinition(this.career.leagueIndex);
+      const matchSeed = (this.seed + this.quickMatchNonce * 131 + i * 17) >>> 0;
+      const whites = buildTeamProfilesFromCareer(this.career);
+      const blacks = buildLeagueEnemyProfiles(this.career.leagueIndex);
+      const outcome = runSingleHeadlessMatch(
+        [whites[0], whites[1], blacks[0], blacks[1]],
+        league.stageId,
+        matchSeed,
+      );
+
+      const applied = this.applyLeagueOutcome(outcome.winner);
+      if (outcome.winner === 'white') {
+        wins += 1;
+      } else if (outcome.winner === 'black') {
+        losses += 1;
+      } else {
+        draws += 1;
+      }
+      this.totalKOs += outcome.totalKOs;
+      totalCreditsEarned += applied.rewardCredits;
+      totalResearchEarned += applied.rewardPts;
+      if (applied.promoted) {
+        promotedCount += 1;
+      }
+
+      results.push({
+        seed: matchSeed,
+        stageId: league.stageId,
+        winner: outcome.winner,
+        whiteRatio: outcome.whiteRatio,
+        blackRatio: outcome.blackRatio,
+        rewardCredits: applied.rewardCredits,
+        rewardResearchPts: applied.rewardPts,
+        promoted: applied.promoted,
+        leagueNameAfter: applied.leagueName,
+      });
+    }
+
+    const finalLeague = getLeagueDefinition(this.career.leagueIndex);
+    return {
+      matches: safeCount,
+      wins,
+      losses,
+      draws,
+      totalCreditsEarned,
+      totalResearchEarned,
+      promotedCount,
+      currentLeagueIndex: finalLeague.index,
+      currentLeagueName: finalLeague.name,
+      results,
+    };
+  }
+
+  /**
+   * 現在の育成・知性・プロンプト設定 vs 現在リーグ敵で純粋勝率テスト（キャリア不変）を実行する。
+   */
+  runBenchmark(matches = 10): BenchmarkReport {
+    const safeMatches = clamp(Math.floor(matches), 1, 30);
+    const league = getLeagueDefinition(this.career.leagueIndex);
+    const whites = buildTeamProfilesFromCareer(this.career);
+    const blacks = buildLeagueEnemyProfiles(this.career.leagueIndex);
+
+    return runHeadToHeadBenchmark(
+      whites,
+      blacks,
+      league.stageId,
+      safeMatches,
+      league.index,
+    );
   }
 
   start(): boolean {
@@ -359,7 +630,7 @@ export class GameWorld {
     this.controlMode = mode;
   }
 
-  setSimSpeed(speed: 1 | 2): void {
+  setSimSpeed(speed: SimSpeed): void {
     this.simSpeed = speed;
   }
 
@@ -407,6 +678,31 @@ export class GameWorld {
     }
   }
 
+  private computeBattleAiContext(): BattleAiContext {
+    let paintableTotal = 0;
+    let whiteCount = 0;
+    let blackCount = 0;
+    let centerWhiteCount = 0;
+    let centerBlackCount = 0;
+    for (const cell of this.arena.cells) {
+      if (!cell.paintable) continue;
+      paintableTotal += 1;
+      if (cell.paint === 1) {
+        whiteCount += 1;
+        if (cell.height >= 2) centerWhiteCount += 1;
+      } else if (cell.paint === 2) {
+        blackCount += 1;
+        if (cell.height >= 2) centerBlackCount += 1;
+      }
+    }
+    return {
+      whiteRatio: paintableTotal > 0 ? whiteCount / paintableTotal : 0,
+      blackRatio: paintableTotal > 0 ? blackCount / paintableTotal : 0,
+      centerWhiteCount,
+      centerBlackCount,
+    };
+  }
+
   private stepFixed(dt: number): void {
     this.stepCount += 1;
     this.elapsedSec = this.stepCount * WORLD_CONFIG.fixedDt;
@@ -420,7 +716,8 @@ export class GameWorld {
       this.pushCommentary('endgame', '残り15秒！ ラストスパート！');
     }
 
-    // 1. 全ユニットのスナップショットを構築して AI コマンドを決定
+    // 1. 全ユニットのスナップショットと盤面サマリーを構築して AI コマンドを決定
+    const aiCtx = this.computeBattleAiContext();
     const unitViews: AiUnitView[] = this.units.map((u) => this.toAiView(u));
     const commands: UnitCommand[] = this.units.map((u, idx) => {
       if (u.isPlayerSlot && this.controlMode === 'manual') {
@@ -436,6 +733,7 @@ export class GameWorld {
         unitViews,
         remainingSec,
         this.rng,
+        aiCtx,
       );
     });
 
@@ -469,6 +767,8 @@ export class GameWorld {
       team: unit.team,
       x: unit.x,
       z: unit.z,
+      vx: unit.vx,
+      vz: unit.vz,
       hp: unit.hp,
       maxHp: unit.maxHp,
       ink: unit.ink,
@@ -502,6 +802,8 @@ export class GameWorld {
 
   private updateUnit(unit: InternalUnit, cmd: UnitCommand, dt: number): void {
     if (!unit.alive) {
+      unit.vx = 0;
+      unit.vz = 0;
       unit.respawnTimer = Math.max(0, unit.respawnTimer - dt);
       if (unit.respawnTimer <= 0) {
         unit.alive = true;
@@ -526,19 +828,21 @@ export class GameWorld {
       return;
     }
 
+    const prevX = unit.x;
+    const prevZ = unit.z;
+
     unit.fireCooldown = Math.max(0, unit.fireCooldown - dt);
     unit.timeSinceDamage += dt;
 
     const surfaceBefore = this.getUnitSurface(unit);
     unit.swimming = cmd.swim && surfaceBefore.onOwnInk;
 
-    const mobility = unit.profile.stats.mobility;
     const baseSpeed = unit.swimming
       ? BATTLE_CONFIG.moveSpeedSwim
       : surfaceBefore.onEnemyInk
         ? BATTLE_CONFIG.moveSpeedEnemyInk
         : BATTLE_CONFIG.moveSpeedNormal;
-    const speed = baseSpeed * mobility;
+    const speed = baseSpeed * unit.effective.mobilityMult;
 
     // 移動入力の正規化と軸分離スライド移動
     let mx = cmd.moveX;
@@ -557,6 +861,9 @@ export class GameWorld {
       }
     }
 
+    unit.vx = (unit.x - prevX) / dt;
+    unit.vz = (unit.z - prevZ) / dt;
+
     // 移動後の足元を再評価して潜伏状態を確定
     const surfaceAfter = this.getUnitSurface(unit);
     unit.swimming = cmd.swim && surfaceAfter.onOwnInk;
@@ -564,7 +871,7 @@ export class GameWorld {
     // 射撃処理
     const inkCost =
       BATTLE_CONFIG.inkCostPerShot /
-      Math.max(0.5, unit.profile.stats.inkEfficiency);
+      Math.max(0.5, unit.effective.inkEfficiencyMult);
     let firedThisStep = false;
 
     if (
@@ -651,7 +958,9 @@ export class GameWorld {
     inkCost: number,
   ): void {
     unit.ink = Math.max(0, unit.ink - inkCost);
-    unit.fireCooldown = BATTLE_CONFIG.fireCooldownSec;
+    unit.fireCooldown =
+      BATTLE_CONFIG.fireCooldownSec /
+      Math.max(0.5, unit.effective.fireRateMult);
 
     let dx = aimX - unit.x;
     let dz = aimZ - unit.z;
@@ -665,8 +974,10 @@ export class GameWorld {
     }
     unit.yaw = Math.atan2(dx, dz);
 
-    // ごくわずかな決定論的拡散を加えて自然な塗り広がりを作る
-    const spread = (this.rng.next() - 0.5) * 0.11;
+    // 手動操作時は一定の小拡散、AI時は aimLead・マウスに応じた決定論的拡散
+    const isManualPlayer = unit.isPlayerSlot && this.controlMode === 'manual';
+    const scatterRad = isManualPlayer ? 0.08 : unit.effective.aimScatterRad;
+    const spread = (this.rng.next() - 0.5) * scatterRad;
     const cosS = Math.cos(spread);
     const sinS = Math.sin(spread);
     const dirX = dx * cosS - dz * sinS;
@@ -685,7 +996,6 @@ export class GameWorld {
       this.paintVersion += 1;
     }
 
-    const paintPower = unit.profile.stats.paintPower;
     const rangeJitter = 0.88 + this.rng.next() * 0.22;
     const startCell = getArenaCell(
       this.arena,
@@ -703,9 +1013,10 @@ export class GameWorld {
       vx: dirX * BATTLE_CONFIG.shotSpeed,
       vz: dirZ * BATTLE_CONFIG.shotSpeed,
       distTraveled: 0,
-      maxRange: BATTLE_CONFIG.shotRange * rangeJitter,
-      damage: BATTLE_CONFIG.shotDamage * unit.profile.stats.combat,
-      splashRadius: BATTLE_CONFIG.splashRadius * paintPower,
+      maxRange:
+        BATTLE_CONFIG.shotRange * unit.effective.shotRangeMult * rangeJitter,
+      damage: BATTLE_CONFIG.shotDamage * unit.effective.damageMult,
+      splashRadius: BATTLE_CONFIG.splashRadius * unit.effective.paintRadiusMult,
     });
   }
 
@@ -866,6 +1177,50 @@ export class GameWorld {
     this.currentLeader = leader;
   }
 
+  private applyLeagueOutcome(winner: TeamId | 'draw'): {
+    readonly rewardCredits: number;
+    readonly rewardPts: number;
+    readonly promoted: boolean;
+    readonly leagueName: string;
+  } {
+    const league = getLeagueDefinition(this.career.leagueIndex);
+    const rate =
+      winner === 'white'
+        ? 1.0
+        : winner === 'draw'
+          ? 0.6
+          : PROGRESSION_CONFIG.lossRewardRate;
+    const rewardCredits = Math.round(league.winCredits * rate);
+    const rewardPts = Math.round(league.winResearchPts * rate);
+
+    this.career.credits += rewardCredits;
+    this.career.researchPts += rewardPts;
+    this.career.totalMatches += 1;
+
+    let promoted = false;
+    if (winner === 'white') {
+      this.career.totalWins += 1;
+      if (this.career.leagueIndex < LEAGUES.length - 1) {
+        this.career.leagueWins += 1;
+        if (this.career.leagueWins >= PROGRESSION_CONFIG.leagueWinsToPromote) {
+          this.career.leagueIndex += 1;
+          this.career.leagueWins = 0;
+          promoted = true;
+        }
+      } else {
+        this.career.leagueWins += 1;
+      }
+    }
+
+    const afterLeague = getLeagueDefinition(this.career.leagueIndex);
+    return {
+      rewardCredits,
+      rewardPts,
+      promoted,
+      leagueName: afterLeague.name,
+    };
+  }
+
   private finishMatch(): void {
     const stats = getPaintStats(this.arena);
     const winner: TeamId | 'draw' =
@@ -879,21 +1234,16 @@ export class GameWorld {
     const playerDeaths = player ? player.deaths : 0;
     const playerPainted = player ? player.paintedTiles : 0;
 
-    const winBonus = winner === 'white' ? 40 : winner === 'draw' ? 15 : 0;
-    const rewardPts =
-      30 + Math.round(stats.whiteRatio * 50) + winBonus + playerKills * 10;
-
-    this.matchCount += 1;
-    if (winner === 'white') {
-      this.wins += 1;
-    }
-    this.researchPts += rewardPts;
+    const applied = this.applyLeagueOutcome(winner);
 
     this.matchResult = {
       winner,
       whiteRatio: Number(stats.whiteRatio.toFixed(4)),
       blackRatio: Number(stats.blackRatio.toFixed(4)),
-      rewardPts,
+      rewardCredits: applied.rewardCredits,
+      rewardPts: applied.rewardPts,
+      promoted: applied.promoted,
+      leagueName: applied.leagueName,
       playerKills,
       playerDeaths,
       playerPainted,
@@ -901,9 +1251,10 @@ export class GameWorld {
 
     const wPct = (stats.whiteRatio * 100).toFixed(1);
     const bPct = (stats.blackRatio * 100).toFixed(1);
+    const promoNote = applied.promoted ? ` ${applied.leagueName}へ昇格！` : '';
     const resultText =
       winner === 'white'
-        ? `試合終了！ 白チームの勝利！（${wPct}% vs ${bPct}%）`
+        ? `試合終了！ 白チームの勝利！（${wPct}% vs ${bPct}%）${promoNote}`
         : winner === 'black'
           ? `試合終了！ 黒チームの勝利！（${wPct}% vs ${bPct}%）`
           : `試合終了！ 引き分け！（${wPct}% vs ${bPct}%）`;
@@ -982,6 +1333,7 @@ export class GameWorld {
     const player = this.units[0];
     const matchDurationSec = this.getMatchDurationSec();
     const remainingSec = Math.max(0, matchDurationSec - this.elapsedSec);
+    const league = getLeagueDefinition(this.career.leagueIndex);
 
     return {
       seed: this.seed,
@@ -1003,9 +1355,14 @@ export class GameWorld {
       whiteCount: stats.whiteCount,
       blackCount: stats.blackCount,
       totalKOs: this.totalKOs,
-      matchCount: this.matchCount,
-      wins: this.wins,
-      researchPts: this.researchPts,
+      matchCount: this.career.totalMatches,
+      wins: this.career.totalWins,
+      credits: this.career.credits,
+      researchPts: this.career.researchPts,
+      leagueIndex: league.index,
+      leagueName: league.name,
+      leagueWins: this.career.leagueWins,
+      leagueWinsRequired: PROGRESSION_CONFIG.leagueWinsToPromote,
       playerUnit: {
         x: Number((player ? player.x : 0).toFixed(4)),
         z: Number((player ? player.z : 0).toFixed(4)),
@@ -1021,9 +1378,15 @@ export class GameWorld {
     };
   }
 
-  toSaveData(): SaveData {
+  toSaveData(nowMs: number = Date.now()): SaveData {
     const currentScene = this.sceneGraph.getState();
     const saveScene = currentScene === 'boot' ? 'title' : currentScene;
+    const savedCareer = cloneCareer(this.career);
+    if (Number.isFinite(nowMs) && nowMs >= 0) {
+      savedCareer.lastSavedAtMs = Math.floor(nowMs);
+      this.career.lastSavedAtMs = savedCareer.lastSavedAtMs;
+    }
+
     return {
       version: SAVE_VERSION,
       stageId: this.stageId,
@@ -1034,10 +1397,11 @@ export class GameWorld {
       controlMode: this.controlMode,
       simSpeed: this.simSpeed,
       scene: saveScene,
-      matchCount: this.matchCount,
-      wins: this.wins,
-      researchPts: this.researchPts,
+      matchCount: savedCareer.totalMatches,
+      wins: savedCareer.totalWins,
+      researchPts: savedCareer.researchPts,
       totalKOs: this.totalKOs,
+      career: savedCareer,
       units: this.units.map((u) => ({
         id: u.id,
         team: u.team,
@@ -1063,16 +1427,16 @@ export class GameWorld {
       return parsed;
     }
     const data = parsed.data;
-    this.reset(data.seed, data.quality, data.stageId);
+    this.quality = data.quality;
+    this.career = cloneCareer(data.career);
+    this.customRoster = null;
+    this.resetMatch(data.seed, data.stageId);
     this.controlMode = data.controlMode;
     this.simSpeed = data.simSpeed;
     this.rng.setState(data.rngState);
     this.elapsedSec = data.elapsedSec;
     this.stepCount = Math.round(data.elapsedSec / WORLD_CONFIG.fixedDt);
     this.substepAccumulator = 0;
-    this.matchCount = data.matchCount;
-    this.wins = data.wins;
-    this.researchPts = data.researchPts;
     this.totalKOs = data.totalKOs;
 
     for (let i = 0; i < this.arena.cells.length; i++) {
@@ -1114,15 +1478,22 @@ export class GameWorld {
             ? 'black'
             : 'draw';
       const player = this.units[0];
-      const winBonus = winner === 'white' ? 40 : winner === 'draw' ? 15 : 0;
-      const playerKills = player ? player.kills : 0;
+      const league = getLeagueDefinition(this.career.leagueIndex);
+      const rate =
+        winner === 'white'
+          ? 1.0
+          : winner === 'draw'
+            ? 0.6
+            : PROGRESSION_CONFIG.lossRewardRate;
       this.matchResult = {
         winner,
         whiteRatio: Number(stats.whiteRatio.toFixed(4)),
         blackRatio: Number(stats.blackRatio.toFixed(4)),
-        rewardPts:
-          30 + Math.round(stats.whiteRatio * 50) + winBonus + playerKills * 10,
-        playerKills,
+        rewardCredits: Math.round(league.winCredits * rate),
+        rewardPts: Math.round(league.winResearchPts * rate),
+        promoted: false,
+        leagueName: league.name,
+        playerKills: player ? player.kills : 0,
         playerDeaths: player ? player.deaths : 0,
         playerPainted: player ? player.paintedTiles : 0,
       };
@@ -1132,4 +1503,82 @@ export class GameWorld {
 
     return { ok: true };
   }
+}
+
+function runSingleHeadlessMatch(
+  roster: readonly AgentProfile[],
+  stageId: StageId,
+  seed: number,
+): {
+  readonly winner: TeamId | 'draw';
+  readonly whiteRatio: number;
+  readonly blackRatio: number;
+  readonly totalKOs: number;
+} {
+  const sim = new GameWorld(seed, 'low', stageId);
+  sim.setCustomRoster(roster);
+  sim.resetMatch(seed, stageId);
+  sim.setControlMode('spectate');
+  sim.start();
+  sim.fastForward(STAGE_PRESETS[stageId].durationSec);
+  const metrics = sim.getMetrics();
+  return {
+    winner: metrics.matchResult?.winner ?? 'draw',
+    whiteRatio: metrics.whiteRatio,
+    blackRatio: metrics.blackRatio,
+    totalKOs: metrics.totalKOs,
+  };
+}
+
+/**
+ * 任意の白チーム・黒チーム構成で複数試合をヘッドレス早送りし、勝率と平均塗り率を計測する。
+ */
+export function runHeadToHeadBenchmark(
+  whiteTeam: readonly [AgentProfile, AgentProfile],
+  blackTeam: readonly [AgentProfile, AgentProfile],
+  stageId: StageId,
+  matches: number,
+  leagueIndex = 0,
+  seedBase = 1001,
+): BenchmarkReport {
+  const safeMatches = clamp(Math.floor(matches), 1, 50);
+  let wins = 0;
+  let losses = 0;
+  let draws = 0;
+  let sumWhite = 0;
+  let sumBlack = 0;
+  let sumKOs = 0;
+
+  for (let i = 0; i < safeMatches; i++) {
+    const outcome = runSingleHeadlessMatch(
+      [whiteTeam[0], whiteTeam[1], blackTeam[0], blackTeam[1]],
+      stageId,
+      (seedBase + i * 37) >>> 0,
+    );
+    if (outcome.winner === 'white') {
+      wins += 1;
+    } else if (outcome.winner === 'black') {
+      losses += 1;
+    } else {
+      draws += 1;
+    }
+    sumWhite += outcome.whiteRatio;
+    sumBlack += outcome.blackRatio;
+    sumKOs += outcome.totalKOs;
+  }
+
+  const league = getLeagueDefinition(leagueIndex);
+  return {
+    matches: safeMatches,
+    wins,
+    losses,
+    draws,
+    winRate: Number((wins / safeMatches).toFixed(4)),
+    avgWhiteRatio: Number((sumWhite / safeMatches).toFixed(4)),
+    avgBlackRatio: Number((sumBlack / safeMatches).toFixed(4)),
+    avgKOs: Number((sumKOs / safeMatches).toFixed(2)),
+    stageId,
+    leagueIndex: league.index,
+    leagueName: league.name,
+  };
 }

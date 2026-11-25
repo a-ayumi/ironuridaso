@@ -22,6 +22,7 @@ flowchart LR
   m_src_core_battleAi_ts["src/core/battleAi.ts"]
   m_src_core_navGraph_ts["src/core/navGraph.ts"]
   m_src_core_prng_ts["src/core/prng.ts"]
+  m_src_core_progression_ts["src/core/progression.ts"]
   m_src_core_saveSchema_ts["src/core/saveSchema.ts"]
   m_src_core_stateMachine_ts["src/core/stateMachine.ts"]
   m_src_core_world_ts["src/core/world.ts"]
@@ -30,6 +31,7 @@ flowchart LR
   m_src_render_dioramaRenderer_ts["src/render/dioramaRenderer.ts"]
   m_src_ui_hud_ts["src/ui/hud.ts"]
   m_src_ui_inputController_ts["src/ui/inputController.ts"]
+  m_src_ui_managerPanel_ts["src/ui/managerPanel.ts"]
   m_tests_sim_test_ts["tests/sim.test.ts"]
   m_src_core_arenaMap_ts --> m_src_config_constants_ts
   m_src_core_arenaMap_ts --> m_src_core_navGraph_ts
@@ -37,33 +39,44 @@ flowchart LR
   m_src_core_battleAi_ts --> m_src_core_arenaMap_ts
   m_src_core_battleAi_ts --> m_src_core_navGraph_ts
   m_src_core_battleAi_ts --> m_src_core_prng_ts
+  m_src_core_battleAi_ts --> m_src_core_progression_ts
   m_src_core_navGraph_ts --> m_src_config_constants_ts
+  m_src_core_progression_ts --> m_src_config_constants_ts
   m_src_core_saveSchema_ts --> m_src_config_constants_ts
+  m_src_core_saveSchema_ts --> m_src_core_progression_ts
   m_src_core_world_ts --> m_src_config_constants_ts
   m_src_core_world_ts --> m_src_core_arenaMap_ts
   m_src_core_world_ts --> m_src_core_battleAi_ts
   m_src_core_world_ts --> m_src_core_navGraph_ts
   m_src_core_world_ts --> m_src_core_prng_ts
+  m_src_core_world_ts --> m_src_core_progression_ts
   m_src_core_world_ts --> m_src_core_saveSchema_ts
   m_src_core_world_ts --> m_src_core_stateMachine_ts
   m_src_debug_debugBridge_ts --> m_src_config_constants_ts
+  m_src_debug_debugBridge_ts --> m_src_core_progression_ts
   m_src_debug_debugBridge_ts --> m_src_core_world_ts
   m_src_debug_debugBridge_ts --> m_src_render_dioramaRenderer_ts
+  m_src_debug_debugBridge_ts --> m_src_ui_managerPanel_ts
   m_src_main_ts --> m_src_config_constants_ts
   m_src_main_ts --> m_src_core_world_ts
   m_src_main_ts --> m_src_debug_debugBridge_ts
   m_src_main_ts --> m_src_render_dioramaRenderer_ts
   m_src_main_ts --> m_src_ui_hud_ts
   m_src_main_ts --> m_src_ui_inputController_ts
+  m_src_main_ts --> m_src_ui_managerPanel_ts
   m_src_render_dioramaRenderer_ts --> m_src_config_constants_ts
   m_src_render_dioramaRenderer_ts --> m_src_core_arenaMap_ts
   m_src_render_dioramaRenderer_ts --> m_src_core_world_ts
   m_src_ui_hud_ts --> m_src_config_constants_ts
   m_src_ui_hud_ts --> m_src_core_world_ts
   m_src_ui_inputController_ts --> m_src_core_battleAi_ts
+  m_src_ui_managerPanel_ts --> m_src_config_constants_ts
+  m_src_ui_managerPanel_ts --> m_src_core_progression_ts
+  m_src_ui_managerPanel_ts --> m_src_core_world_ts
   m_tests_sim_test_ts --> m_src_config_constants_ts
   m_tests_sim_test_ts --> m_src_core_arenaMap_ts
   m_tests_sim_test_ts --> m_src_core_prng_ts
+  m_tests_sim_test_ts --> m_src_core_progression_ts
   m_tests_sim_test_ts --> m_src_core_saveSchema_ts
   m_tests_sim_test_ts --> m_src_core_stateMachine_ts
   m_tests_sim_test_ts --> m_src_core_world_ts

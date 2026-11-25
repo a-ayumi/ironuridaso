@@ -36,9 +36,9 @@ HTML 上で動作する Three.js + TypeScript + Vite 製ゲームプロジェク
 
 - `src/config/constants.ts` — 色・サイズ・速度・品質・セーブキー等の定数一元管理（他 `src` 層へ依存しないリーフ）
 - `src/core/` — 純粋 TypeScript のゲームロジック核（`three`・DOM・外部層への依存禁止。描画なし早送り対応）
-  - `prng.ts`（シード固定乱数）、`stateMachine.ts`（型安全状態遷移グラフ）、`navGraph.ts`（地形グリッド・A*・到達率診断）、`arenaMap.ts`（大小 2 ステージ 16x16 / 24x24 点対称アリーナ・塗り管理）、`battleAi.ts`（決定論 2v2 バトル AI・育成プロファイル型）、`saveSchema.ts`（Zod 検証 v3・ステージ別配列長/座標上限検査）、`world.ts`（固定歩幅 `update(dt)` と 60s/90s バトルシミュレーション）
+  - `prng.ts`（シード固定乱数）、`stateMachine.ts`（型安全状態遷移グラフ）、`navGraph.ts`（地形グリッド・A*・到達率診断）、`arenaMap.ts`（大小 2 ステージ 16x16 / 24x24 点対称アリーナ・塗り管理）、`progression.ts`（能力・ギア4部位・細分化8知性自由再配分・IF-THEN作戦プロンプト・D〜S 5段階リーグ・放置収益）、`battleAi.ts`（決定論 2v2 バトル AI・8知性＋IF-THENプロンプト実行）、`saveSchema.ts`（Zod 検証 v4・ステージ別配列長/座標上限・育成ポイント上限検査）、`world.ts`（固定歩幅 `update(dt)`・60s/90s バトル・早送り試合・10試合勝率ベンチマーク）
 - `src/render/` — Three.js 描画層（`src/ui/` へ依存禁止）。`dioramaRenderer.ts`（デュアルカメラ：手動参戦 3D 背後 TPS `PerspectiveCamera` ＋ 照準リング / AI 観戦全体俯瞰 `OrthographicCamera`、16x16・24x24 動的切替、4体キューブユニット・インク弾・品質 High/Low 切替・リサイズ対応）
-- `src/ui/` — HUD・入力オーバーレイ層（`src/render/` へ依存禁止）。`hud.ts`（`innerHTML` 禁止、DOM API のみ、ステージ選択・TPS クロスヘア/ヒント・実況ログ）、`inputController.ts`（TPS 基準 WASD/Pointer Lock/Q・E/右ドラッグ旋回/発射/潜伏・モバイルタッチパッド＋旋回ボタン）
+- `src/ui/` — HUD・入力・管理モーダル層（`src/render/` へ依存禁止）。`hud.ts`（`innerHTML` 禁止、DOM API のみ、リーグバッジ/育成ボタン・ステージ選択・1x/2x/4x・TPS クロスヘア/ヒント・実況ログ）、`managerPanel.ts`（リーグ・能力/ギア・AI思考プロンプト＆10試合勝率テストの3タブモーダル）、`inputController.ts`（TPS 基準 WASD/Pointer Lock/Q・E/右ドラッグ旋回/発射/潜伏・モバイルタッチパッド＋旋回ボタン）
 - `src/styles/` — `tokens.css`（CSS変数定義）と `main.css`（プレーンカラー直書き禁止・`var(--...)` のみ）
 - `src/debug/debugBridge.ts` — `window.__game` デバッグ入口の公開
 - `src/main.ts` — クエリ解釈・FPS上限/アイドル省電力ループ・セーブ接続・初期化
@@ -70,15 +70,18 @@ HTML 上で動作する Three.js + TypeScript + Vite 製ゲームプロジェク
 - `.setRenderEnabled(bool)` — 描画の有効/無効切替（早送り計測用）
 - `.setQuality('high' | 'low')` — 画質切替
 - `.setControlMode('manual' | 'spectate')` — 手動操作（TPS） / AI観戦（俯瞰）切替
-- `.setSimSpeed(1 | 2)` — シミュレーション倍速切替（1x / 2x）
+- `.setSimSpeed(1 | 2 | 4)` — シミュレーション倍速切替（1x / 2x / 4x）
 - `.setStage('small' | 'large')` — ステージ切替（`small`: 16x16・60s / `large`: 24x24・90s）
 - `.getCameraMode()` — アクティブカメラ種別（`'tps' | 'overview'`）取得
-- `.save()` / `.loadSaved()` — localStorage（`ironuridaso_save_v1`）への保存と Zod 検証付き復元
+- `.openManager(tab?)` / `.closeManager()` — 育成・リーグ管理モーダル（`'league' | 'roster' | 'prompt'`）の開閉
+- `.career()` — 現在のキャリア・リーグ・メンバー育成状態のスナップショット取得
+- `.benchmark(matches?)` / `.quickMatch(count?)` — オフライン複数試合勝率テスト（キャリア非変更）および早送りリーグ試合（報酬・昇格反映）の実行
+- `.save()` / `.loadSaved()` — localStorage（`ironuridaso_save_v1`）への保存と Zod v4 検証付き復元
 - `.exportGraphs()` — Scene / Actor AI の Mermaid 状態遷移図テキスト出力
 
 ## しくみ（機能を追加・変更したら1〜3行追記する）
 
 - **大小 2 ステージ・ナビゲーション**: `arenaMap.ts` と `navGraph.ts` で `small`（16x16・60s）および `large`（24x24・90s、中央 6x6 高台・4方向スロープ・サイド回り込み・点対称遮蔽壁）を生成し、のぼり/おり別判定と A* 探索を提供。両ステージで全平地セル到達可能（`flatCutCount === 0`, `reachableRatio === 1`）をテスト・スモークで担保する。
-- **2 vs 2 塗り・潜伏・撃破バトル**: `world.ts` と `battleAi.ts` で 1x 速度調整済みの陣取りバトル（自色上潜伏による高速移動・インク回復、敵色上減速、射撃塗り・撃破リスポーン、決定論 AI、手動/AI観戦切替）を `1/30` 秒の `fixedDt` サブステップで決定論的に実行する。
-- **デュアルカメラ白黒 MOC 描画と TPS 入力**: `dioramaRenderer.ts` が手動参戦時は 3D 背後 TPS `PerspectiveCamera`（潜伏時ローアングル・床面照準リング付き）、AI 観戦時はアリーナ全体フィットの `OrthographicCamera` へ自動切替し、`inputController.ts` と `hud.ts` が PC（TPS WASD＋Pointer Lock/Q・E/右ドラッグ旋回）およびモバイル（移動パッド＋左右旋回/潜伏/発射）の両操作とクロスヘア/ステージ切替を提供する。
-- **セーブ検証**: `saveSchema.ts`（version 3, キー `ironuridaso_save_v1`）が Zod `superRefine` で `stageId` に応じた盤面塗り配列長（256/576）・ユニット座標上限・試合統計を検査し、破損データや旧 v2 データ読込時は安全に破棄・フォールバックする。
+- **2 vs 2 塗り・潜伏・撃破バトルとオフライン AI 育成**: `progression.ts`・`battleAi.ts`・`world.ts` で 1x/2x/4x 対応の陣取りバトルに加え、基礎能力4項目・ギア4部位・細分化8知性パラメータ（上限内無料再配分＋4種プリセット）・IF-THEN 作戦プロンプト（最大3枠）・D〜S 5段階自動昇格リーグ・10試合勝率テスト・最大8時間クランプ放置収益を 100% オフライン決定論で実行する。
+- **デュアルカメラ白黒 MOC 描画と育成 UI**: `dioramaRenderer.ts` が手動参戦時は 3D 背後 TPS `PerspectiveCamera`（潜伏時ローアングル・床面照準リング付き）、AI 観戦時は全体俯瞰 `OrthographicCamera` へ自動切替し、`hud.ts`・`managerPanel.ts`・`inputController.ts` が PC/モバイル両対応のバトル操作と 3 タブ育成管理モーダルを提供する。
+- **セーブ検証**: `saveSchema.ts`（version 4, キー `ironuridaso_save_v1`）が Zod `superRefine` で `stageId` 別盤面塗り配列長・ユニット座標上限に加え、各メンバーの `statPointsCap` / `iqPointsCap` 超過や `totalWins > totalMatches` を厳格検査し、改ざん・旧 v3・破損データ読込時は安全に破棄・フォールバックする。

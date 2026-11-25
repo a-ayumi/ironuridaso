@@ -7,37 +7,28 @@ import {
 } from './arenaMap';
 import { canStep, findPath, getCell } from './navGraph';
 import type { Prng } from './prng';
+import {
+  type AgentProfile,
+  type AgentStats,
+  buildLeagueEnemyProfiles,
+  buildTeamProfilesFromCareer,
+  createInitialCareer,
+  type GearLevels,
+  type IntelParams,
+  type PromptAction,
+  type PromptCondition,
+  type PromptRule,
+} from './progression';
 
-export type AiDirective = 'balanced' | 'turf_focus' | 'ambush' | 'support';
-
-/**
- * Stage C の能力配分育成をそのまま差し込むためのステータス型。
- */
-export interface AgentStats {
-  paintPower: number;
-  mobility: number;
-  inkEfficiency: number;
-  combat: number;
-}
-
-/**
- * Stage C の作戦プロンプト育成をそのまま差し込むための戦術パラメータ型。
- */
-export interface AgentTactics {
-  mapAwareness: number;
-  stealthSkill: number;
-  fightCaution: number;
-  endgamePaintBoost: number;
-  directive: AiDirective;
-}
-
-export interface AgentProfile {
-  readonly id: string;
-  readonly name: string;
-  readonly team: TeamId;
-  readonly stats: AgentStats;
-  readonly tactics: AgentTactics;
-}
+export type {
+  AgentProfile,
+  AgentStats,
+  GearLevels,
+  IntelParams,
+  PromptAction,
+  PromptCondition,
+  PromptRule,
+};
 
 export interface UnitCommand {
   moveX: number;
@@ -56,6 +47,8 @@ export interface AiUnitView {
   readonly team: TeamId;
   readonly x: number;
   readonly z: number;
+  readonly vx?: number;
+  readonly vz?: number;
   readonly hp: number;
   readonly maxHp: number;
   readonly ink: number;
@@ -67,93 +60,42 @@ export interface AiUnitView {
   readonly profile?: AgentProfile;
 }
 
-const FALLBACK_TACTICS: AgentTactics = {
-  mapAwareness: 0.7,
-  stealthSkill: 0.65,
-  fightCaution: 0.5,
-  endgamePaintBoost: 0.85,
-  directive: 'balanced',
+/**
+ * 1 ステップ共通の盤面サマリー（プロンプト条件評価の高速化用）。
+ */
+export interface BattleAiContext {
+  readonly whiteRatio: number;
+  readonly blackRatio: number;
+  readonly centerWhiteCount: number;
+  readonly centerBlackCount: number;
+}
+
+const FALLBACK_INTEL: IntelParams = {
+  clusterScan: 3,
+  highGroundFocus: 2,
+  flankStealth: 2,
+  inkDiscipline: 3,
+  aimLead: 3,
+  retreatSense: 2,
+  teamSpread: 2,
+  endgameRush: 3,
+};
+
+const FALLBACK_GEAR: GearLevels = {
+  mouse: 1,
+  keyboard: 1,
+  headset: 1,
+  monitor: 1,
 };
 
 /**
- * 2 vs 2 既定ロスター（W-1[Player枠], W-2[味方AI], B-1[敵AI], B-2[敵AI]）を返す。
- * 白・黒チームは対称パラメータで構成し、観戦バランスを確保する。
+ * 初期キャリアおよび D リーグ敵から既定ロスター（W-1, W-2, B-1, B-2）を生成する。
  */
 export function createDefaultRoster(): readonly AgentProfile[] {
-  return [
-    {
-      id: 'w1',
-      name: 'W-1',
-      team: 'white',
-      stats: {
-        paintPower: 1.0,
-        mobility: 1.0,
-        inkEfficiency: 1.0,
-        combat: 1.0,
-      },
-      tactics: {
-        mapAwareness: 0.75,
-        stealthSkill: 0.65,
-        fightCaution: 0.5,
-        endgamePaintBoost: 0.85,
-        directive: 'balanced',
-      },
-    },
-    {
-      id: 'w2',
-      name: 'W-2',
-      team: 'white',
-      stats: {
-        paintPower: 1.05,
-        mobility: 1.0,
-        inkEfficiency: 1.05,
-        combat: 0.95,
-      },
-      tactics: {
-        mapAwareness: 0.8,
-        stealthSkill: 0.7,
-        fightCaution: 0.55,
-        endgamePaintBoost: 0.92,
-        directive: 'turf_focus',
-      },
-    },
-    {
-      id: 'b1',
-      name: 'B-1',
-      team: 'black',
-      stats: {
-        paintPower: 1.0,
-        mobility: 1.0,
-        inkEfficiency: 1.0,
-        combat: 1.0,
-      },
-      tactics: {
-        mapAwareness: 0.75,
-        stealthSkill: 0.65,
-        fightCaution: 0.5,
-        endgamePaintBoost: 0.85,
-        directive: 'balanced',
-      },
-    },
-    {
-      id: 'b2',
-      name: 'B-2',
-      team: 'black',
-      stats: {
-        paintPower: 1.05,
-        mobility: 1.0,
-        inkEfficiency: 1.05,
-        combat: 0.95,
-      },
-      tactics: {
-        mapAwareness: 0.8,
-        stealthSkill: 0.7,
-        fightCaution: 0.55,
-        endgamePaintBoost: 0.92,
-        directive: 'turf_focus',
-      },
-    },
-  ];
+  const career = createInitialCareer(0);
+  const whites = buildTeamProfilesFromCareer(career);
+  const blacks = buildLeagueEnemyProfiles(0);
+  return [whites[0], whites[1], blacks[0], blacks[1]];
 }
 
 function hasLineOfSight(
@@ -164,7 +106,7 @@ function hasLineOfSight(
   z1: number,
 ): boolean {
   const dist = Math.hypot(x1 - x0, z1 - z0);
-  const samples = Math.max(2, Math.ceil(dist * 2.5));
+  const samples = Math.max(2, Math.ceil(dist * 2.2));
   for (let i = 1; i < samples; i++) {
     const t = i / samples;
     const sx = Math.round(x0 + (x1 - x0) * t);
@@ -185,14 +127,18 @@ function findNearestOwnInk(
 ): { x: number; z: number } | null {
   let best: { x: number; z: number } | null = null;
   let bestDistSq = Number.POSITIVE_INFINITY;
-  for (const cell of arena.cells) {
-    if (!cell.walkable || cell.paint !== ownPaint) continue;
-    const dx = cell.x - x;
-    const dz = cell.z - z;
-    const dSq = dx * dx + dz * dz;
-    if (dSq < bestDistSq) {
-      bestDistSq = dSq;
-      best = { x: cell.x, z: cell.z };
+  const step = arena.width >= 24 ? 2 : 1;
+  for (let gz = 0; gz < arena.height; gz += step) {
+    for (let gx = 0; gx < arena.width; gx += step) {
+      const cell = arena.cells[gz * arena.width + gx];
+      if (!cell?.walkable || cell.paint !== ownPaint) continue;
+      const dx = cell.x - x;
+      const dz = cell.z - z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = { x: cell.x, z: cell.z };
+      }
     }
   }
   return best;
@@ -200,6 +146,7 @@ function findNearestOwnInk(
 
 /**
  * 遮蔽壁や敵インクを避けながら目標地点へ向かう移動ベクトルを算出する。
+ * flankStealth が高いほど敵インク回避と自色インク選好が強まる。
  */
 function steerToward(
   arena: ArenaMap,
@@ -208,6 +155,7 @@ function steerToward(
   targetZ: number,
   enemyPaint: PaintOwner,
   ownPaint: PaintOwner,
+  stealthNorm: number,
 ): { moveX: number; moveZ: number } {
   const curX = Math.round(self.x);
   const curZ = Math.round(self.z);
@@ -216,12 +164,19 @@ function steerToward(
   let desiredX = targetX - self.x;
   let desiredZ = targetZ - self.z;
   const distToTarget = Math.hypot(desiredX, desiredZ);
+  if (distToTarget < 1e-4) {
+    return { moveX: 0, moveZ: 0 };
+  }
 
-  // 直接見通せない壁越しの目標は A* の次ウェイポイントを参照する
-  if (
-    distToTarget > 1.5 &&
-    !hasLineOfSight(arena, self.x, self.z, targetX, targetZ)
-  ) {
+  // 直前プローブが壁に当たる場合のみ A* で迂回ウェイポイントを取得（高速化）
+  const normDx = desiredX / distToTarget;
+  const normDz = desiredZ / distToTarget;
+  const directProbe = getArenaCell(
+    arena,
+    Math.round(self.x + normDx * 1.15),
+    Math.round(self.z + normDz * 1.15),
+  );
+  if (distToTarget > 1.8 && !directProbe?.walkable) {
     const path = findPath(
       arena.navGrid,
       { x: curX, z: curZ },
@@ -251,6 +206,9 @@ function steerToward(
     -(Math.PI * 3) / 4,
   ];
 
+  const enemyPenalty = 0.2 + stealthNorm * 1.35;
+  const ownBonus = 0.08 + stealthNorm * 0.55;
+
   let bestScore = Number.NEGATIVE_INFINITY;
   let bestDx = desiredX / desiredLen;
   let bestDz = desiredZ / desiredLen;
@@ -259,8 +217,8 @@ function steerToward(
     const angle = baseAngle + offset;
     const dx = Math.cos(angle);
     const dz = Math.sin(angle);
-    const probeX = Math.round(self.x + dx * 0.8);
-    const probeZ = Math.round(self.z + dz * 0.8);
+    const probeX = Math.round(self.x + dx * 0.85);
+    const probeZ = Math.round(self.z + dz * 0.85);
     const probeCell = getArenaCell(arena, probeX, probeZ);
     const probeNav = getCell(arena.navGrid, probeX, probeZ);
     if (!probeCell?.walkable || !probeNav) continue;
@@ -274,9 +232,9 @@ function steerToward(
 
     let score = Math.cos(offset) * 3.0;
     if (probeCell.paint === enemyPaint) {
-      score -= 1.15;
+      score -= enemyPenalty;
     } else if (probeCell.paint === ownPaint) {
-      score += 0.35;
+      score += ownBonus;
     }
     if (score > bestScore) {
       bestScore = score;
@@ -289,10 +247,112 @@ function steerToward(
 }
 
 /**
- * 決定論的 2 vs 2 バトル AI。
- * - 低インク時は自色上で潜伏して急速回復
- * - 射程内かつ視線の通る敵と交戦（HP低下時は距離を取る）
- * - 未塗装および敵色セルを優先的に塗装（終盤15秒は塗り重視へシフト）
+ * 狙い精度（aimLead）に応じた照準座標を計算する。
+ * 低 aimLead では最大 ±0.55 rad の決定論的ブレが乗り、高 aimLead では敵移動先へリード射撃する。
+ */
+function computeAimPoint(
+  self: AiUnitView,
+  rawTargetX: number,
+  rawTargetZ: number,
+  targetVx: number,
+  targetVz: number,
+  aimLeadNorm: number,
+  rng: Prng,
+): { aimX: number; aimZ: number } {
+  const dist = Math.hypot(rawTargetX - self.x, rawTargetZ - self.z);
+  const flightTime = dist / BATTLE_CONFIG.shotSpeed;
+  const leadFactor = aimLeadNorm * 0.85;
+  const leadX = rawTargetX + targetVx * flightTime * leadFactor;
+  const leadZ = rawTargetZ + targetVz * flightTime * leadFactor;
+
+  const dx = leadX - self.x;
+  const dz = leadZ - self.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 1e-4) {
+    return { aimX: leadX, aimZ: leadZ };
+  }
+
+  // 低 aimLead(0) で最大 ±0.55 rad、高 aimLead(1) で ±0.03 rad
+  const maxErrRad = 0.55 - aimLeadNorm * 0.52;
+  const angleErr = (rng.next() * 2 - 1) * maxErrRad;
+  const baseAngle = Math.atan2(dz, dx) + angleErr;
+  return {
+    aimX: self.x + Math.cos(baseAngle) * d,
+    aimZ: self.z + Math.sin(baseAngle) * d,
+  };
+}
+
+/**
+ * 3x3 帯（十字5点サンプリング）の未塗装・敵色密度スコアを算出する。
+ */
+function scoreClusterDensity(
+  arena: ArenaMap,
+  cx: number,
+  cz: number,
+  enemyPaint: PaintOwner,
+  ownPaint: PaintOwner,
+  enemyWeight: number,
+  neutralWeight: number,
+): number {
+  let sum = 0;
+  const offsets: readonly [number, number][] = [
+    [0, 0],
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  for (const [ox, oz] of offsets) {
+    const c = getArenaCell(arena, cx + ox, cz + oz);
+    if (!c?.paintable || !c.walkable) continue;
+    if (c.paint === enemyPaint) {
+      sum += enemyWeight;
+    } else if (c.paint !== ownPaint) {
+      sum += neutralWeight;
+    }
+  }
+  return sum / 5;
+}
+
+function evaluatePromptCondition(
+  cond: PromptCondition,
+  self: AiUnitView,
+  ally: AiUnitView | null,
+  allyNearEnemy: boolean,
+  nearestEnemyDist: number,
+  remainingSec: number,
+  ctx: BattleAiContext | undefined,
+): boolean {
+  switch (cond) {
+    case 'endgame_20s':
+      return remainingSec <= 20;
+    case 'hp_low_40':
+      return self.hp / Math.max(1, self.maxHp) < 0.4;
+    case 'ink_low_35':
+      return self.ink / Math.max(1, self.maxInk) < 0.35;
+    case 'enemy_near_4':
+      return nearestEnemyDist <= 4.0;
+    case 'losing_turf': {
+      if (!ctx) return false;
+      const own = self.team === 'white' ? ctx.whiteRatio : ctx.blackRatio;
+      const enemy = self.team === 'white' ? ctx.blackRatio : ctx.whiteRatio;
+      return own + 0.01 < enemy;
+    }
+    case 'center_enemy': {
+      if (!ctx) return false;
+      const ownCenter =
+        self.team === 'white' ? ctx.centerWhiteCount : ctx.centerBlackCount;
+      const enemyCenter =
+        self.team === 'white' ? ctx.centerBlackCount : ctx.centerWhiteCount;
+      return enemyCenter > ownCenter;
+    }
+    case 'ally_fighting':
+      return Boolean(ally?.alive && allyNearEnemy);
+  }
+}
+
+/**
+ * 細分化 8 知性パラメータと IF-THEN 作戦プロンプトに基づく決定論的 2 vs 2 バトル AI。
  */
 export function decideAiCommand(
   arena: ArenaMap,
@@ -300,6 +360,7 @@ export function decideAiCommand(
   units: readonly AiUnitView[],
   remainingSec: number,
   rng: Prng,
+  ctx?: BattleAiContext,
 ): UnitCommand {
   if (!self.alive) {
     return {
@@ -312,19 +373,38 @@ export function decideAiCommand(
     };
   }
 
-  const tactics = self.profile?.tactics ?? FALLBACK_TACTICS;
+  const intel = self.profile?.intel ?? FALLBACK_INTEL;
+  const gear = self.profile?.gear ?? FALLBACK_GEAR;
+  const prompts = self.profile?.prompts ?? [];
+
+  // ギア補助をわずかに加味した正規化知性（0..1）
+  const clusterNorm = Math.min(
+    1,
+    (intel.clusterScan + (gear.monitor - 1) * 0.2) / 10,
+  );
+  const highGroundNorm = Math.min(1, intel.highGroundFocus / 10);
+  const stealthNorm = Math.min(
+    1,
+    (intel.flankStealth + (gear.headset - 1) * 0.2) / 10,
+  );
+  const inkNorm = Math.min(1, intel.inkDiscipline / 10);
+  const aimNorm = Math.min(1, (intel.aimLead + (gear.mouse - 1) * 0.2) / 10);
+  const retreatNorm = Math.min(
+    1,
+    (intel.retreatSense + (gear.headset - 1) * 0.2) / 10,
+  );
+  const spreadNorm = Math.min(1, intel.teamSpread / 10);
+  const endgameNorm = Math.min(1, intel.endgameRush / 10);
+
   const ownPaint = teamToPaint(self.team);
   const enemyPaint: PaintOwner = ownPaint === 1 ? 2 : 1;
-  const isEndgame = remainingSec <= 15;
-  const lowInkEnter = 22 + Math.round(tactics.stealthSkill * 8);
-  const lowInkExit = 72;
-  const needInkRecovery =
-    self.ink < lowInkEnter || (self.swimming && self.ink < lowInkExit);
+  const isEndgame = remainingSec <= 20;
 
-  // 視認できる最寄り敵ユニットと味方ユニットを把握
+  // 敵・味方ユニットの把握
   let nearestEnemy: AiUnitView | null = null;
   let nearestEnemyDist = Number.POSITIVE_INFINITY;
   let ally: AiUnitView | null = null;
+  const enemies: AiUnitView[] = [];
 
   for (const unit of units) {
     if (unit.id === self.id || !unit.alive) continue;
@@ -332,6 +412,7 @@ export function decideAiCommand(
       ally = unit;
       continue;
     }
+    enemies.push(unit);
     const dist = Math.hypot(unit.x - self.x, unit.z - self.z);
     if (dist < nearestEnemyDist) {
       nearestEnemyDist = dist;
@@ -339,17 +420,99 @@ export function decideAiCommand(
     }
   }
 
-  const enemyVisible =
-    nearestEnemy !== null &&
-    nearestEnemyDist <= BATTLE_CONFIG.shotRange * 1.15 &&
-    hasLineOfSight(arena, self.x, self.z, nearestEnemy.x, nearestEnemy.z);
+  let allyNearEnemy = false;
+  let allyTargetEnemy: AiUnitView | null = null;
+  if (ally) {
+    let bestAllyEnemyDist = Number.POSITIVE_INFINITY;
+    for (const enemy of enemies) {
+      const d = Math.hypot(enemy.x - ally.x, enemy.z - ally.z);
+      if (d < bestAllyEnemyDist) {
+        bestAllyEnemyDist = d;
+        allyTargetEnemy = enemy;
+      }
+    }
+    allyNearEnemy =
+      bestAllyEnemyDist <= 5.5 || ally.hp / Math.max(1, ally.maxHp) < 0.75;
+  }
 
-  // 1. インク回復優先（自色上で潜伏回復、自色外なら最寄り自色へ移動）
+  // 有効な IF-THEN プロンプトを上から順に評価し、最初に一致した作戦行動を採用
+  let activePromptAction: PromptAction | null = null;
+  for (const rule of prompts) {
+    if (!rule.enabled) continue;
+    if (
+      evaluatePromptCondition(
+        rule.when,
+        self,
+        ally,
+        allyNearEnemy,
+        nearestEnemyDist,
+        remainingSec,
+        ctx,
+      )
+    ) {
+      activePromptAction = rule.action;
+      break;
+    }
+  }
+
+  // 1. プロンプト「退避潜伏」または高 retreatSense による緊急離脱
+  const hpRatio = self.hp / Math.max(1, self.maxHp);
+  const retreatHpThreshold = retreatNorm > 0.05 ? 0.15 + retreatNorm * 0.42 : 0;
+  const shouldRetreat =
+    activePromptAction === 'retreat_swim' ||
+    (retreatNorm >= 0.2 &&
+      ((hpRatio < retreatHpThreshold && nearestEnemyDist < 6.5) ||
+        (self.onEnemyInk && hpRatio < 0.65 && nearestEnemyDist < 4.5)));
+
+  if (shouldRetreat) {
+    const spawn = arena.spawns[self.team][0] ?? { x: self.x, z: self.z };
+    const awayX = nearestEnemy
+      ? self.x + (self.x - nearestEnemy.x) * 2.2
+      : spawn.x;
+    const awayZ = nearestEnemy
+      ? self.z + (self.z - nearestEnemy.z) * 2.2
+      : spawn.z;
+    const destX = self.onOwnInk ? awayX : spawn.x;
+    const destZ = self.onOwnInk ? awayZ : spawn.z;
+    const steer = steerToward(
+      arena,
+      self,
+      destX,
+      destZ,
+      enemyPaint,
+      ownPaint,
+      Math.max(stealthNorm, 0.7),
+    );
+    const paintEscape =
+      !self.onOwnInk && self.ink >= BATTLE_CONFIG.inkCostPerShot;
+    return {
+      moveX: steer.moveX,
+      moveZ: steer.moveZ,
+      aimX: self.x + steer.moveX * 1.4,
+      aimZ: self.z + steer.moveZ * 1.4,
+      fire: paintEscape,
+      swim: !paintEscape,
+    };
+  }
+
+  // 2. インク管理（inkDiscipline が低いと枯渇寸前まで棒立ち・回復も浅い）
+  const lowInkEnter = 6 + Math.round(inkNorm * 32);
+  const lowInkExit = 26 + Math.round(inkNorm * 58);
+  const needInkRecovery =
+    self.ink < lowInkEnter || (self.swimming && self.ink < lowInkExit);
+
   if (needInkRecovery) {
-    if (self.onOwnInk) {
+    // 極低 inkDiscipline(0) かつ自色外では潜伏回復をサボりやすくする
+    if (
+      inkNorm < 0.08 &&
+      !self.onOwnInk &&
+      self.ink >= BATTLE_CONFIG.inkCostPerShot
+    ) {
+      // 低知性はインク回復へ切り替えずそのまま前進続行
+    } else if (self.onOwnInk) {
       let retreatX = self.x;
       let retreatZ = self.z;
-      if (nearestEnemy && nearestEnemyDist < 4.5) {
+      if (nearestEnemy && nearestEnemyDist < 4.8) {
         retreatX = self.x + (self.x - nearestEnemy.x);
         retreatZ = self.z + (self.z - nearestEnemy.z);
       } else {
@@ -366,51 +529,152 @@ export function decideAiCommand(
         retreatZ,
         enemyPaint,
         ownPaint,
+        Math.max(stealthNorm, 0.6),
       );
       return {
-        moveX: steer.moveX * 0.5,
-        moveZ: steer.moveZ * 0.5,
+        moveX: steer.moveX * 0.55,
+        moveZ: steer.moveZ * 0.55,
         aimX: nearestEnemy ? nearestEnemy.x : retreatX,
         aimZ: nearestEnemy ? nearestEnemy.z : retreatZ,
         fire: false,
         swim: true,
       };
+    } else {
+      const nearestOwn = findNearestOwnInk(arena, self.x, self.z, ownPaint);
+      const fallbackSpawn = arena.spawns[self.team][0] ?? {
+        x: self.x,
+        z: self.z,
+      };
+      const dest = nearestOwn ?? fallbackSpawn;
+      const steer = steerToward(
+        arena,
+        self,
+        dest.x,
+        dest.z,
+        enemyPaint,
+        ownPaint,
+        Math.max(stealthNorm, 0.5),
+      );
+      const canPaintFoot =
+        self.ink >= BATTLE_CONFIG.inkCostPerShot &&
+        Math.hypot(dest.x - self.x, dest.z - self.z) > 1.8;
+      return {
+        moveX: steer.moveX,
+        moveZ: steer.moveZ,
+        aimX: self.x + steer.moveX * 1.4,
+        aimZ: self.z + steer.moveZ * 1.4,
+        fire: canPaintFoot,
+        swim: !canPaintFoot,
+      };
     }
+  }
 
-    const nearestOwn = findNearestOwnInk(arena, self.x, self.z, ownPaint);
-    const fallbackSpawn = arena.spawns[self.team][0] ?? {
-      x: self.x,
-      z: self.z,
-    };
-    const dest = nearestOwn ?? fallbackSpawn;
+  // 3. プロンプト「潜伏奇襲」
+  if (activePromptAction === 'ambush_swim' && nearestEnemy) {
+    if (nearestEnemyDist > 3.1 && self.onOwnInk) {
+      const dx = nearestEnemy.x - self.x;
+      const dz = nearestEnemy.z - self.z;
+      const d = Math.max(0.1, nearestEnemyDist);
+      const side = self.id.endsWith('1') ? 1 : -1;
+      const flankX = self.x + (dx / d) * 2.5 - (dz / d) * side * 2.2;
+      const flankZ = self.z + (dz / d) * 2.5 + (dx / d) * side * 2.2;
+      const steer = steerToward(
+        arena,
+        self,
+        flankX,
+        flankZ,
+        enemyPaint,
+        ownPaint,
+        1.0,
+      );
+      return {
+        moveX: steer.moveX,
+        moveZ: steer.moveZ,
+        aimX: nearestEnemy.x,
+        aimZ: nearestEnemy.z,
+        fire: false,
+        swim: true,
+      };
+    }
+  }
+
+  // 4. プロンプト「味方カバー」
+  if (activePromptAction === 'cover_ally' && ally && allyTargetEnemy) {
+    const enemyDistFromSelf = Math.hypot(
+      allyTargetEnemy.x - self.x,
+      allyTargetEnemy.z - self.z,
+    );
+    if (
+      enemyDistFromSelf <= BATTLE_CONFIG.shotRange * 1.05 &&
+      hasLineOfSight(
+        arena,
+        self.x,
+        self.z,
+        allyTargetEnemy.x,
+        allyTargetEnemy.z,
+      ) &&
+      self.ink >= BATTLE_CONFIG.inkCostPerShot
+    ) {
+      const steer = steerToward(
+        arena,
+        self,
+        ally.x,
+        ally.z,
+        enemyPaint,
+        ownPaint,
+        stealthNorm,
+      );
+      const aim = computeAimPoint(
+        self,
+        allyTargetEnemy.x,
+        allyTargetEnemy.z,
+        allyTargetEnemy.vx ?? 0,
+        allyTargetEnemy.vz ?? 0,
+        aimNorm,
+        rng,
+      );
+      return {
+        moveX: steer.moveX,
+        moveZ: steer.moveZ,
+        aimX: aim.aimX,
+        aimZ: aim.aimZ,
+        fire: true,
+        swim: false,
+      };
+    }
     const steer = steerToward(
       arena,
       self,
-      dest.x,
-      dest.z,
+      ally.x,
+      ally.z,
       enemyPaint,
       ownPaint,
+      Math.max(stealthNorm, 0.7),
     );
-    // 足元が自色でないかつ最低1発分インクがあるなら進行方向へ塗って潜伏場所を作る
-    const canPaintFoot =
-      self.ink >= BATTLE_CONFIG.inkCostPerShot &&
-      Math.hypot(dest.x - self.x, dest.z - self.z) > 1.8;
     return {
       moveX: steer.moveX,
       moveZ: steer.moveZ,
-      aimX: self.x + steer.moveX * 1.5,
-      aimZ: self.z + steer.moveZ * 1.5,
-      fire: canPaintFoot,
-      swim: !canPaintFoot,
+      aimX: allyTargetEnemy.x,
+      aimZ: allyTargetEnemy.z,
+      fire: !self.onOwnInk && self.ink >= BATTLE_CONFIG.inkCostPerShot,
+      swim: self.onOwnInk,
     };
   }
 
-  // 2. 射程内交戦判定（終盤15秒は敵が近距離でない限り塗りを優先）
-  const engageRange = isEndgame
-    ? BATTLE_CONFIG.shotRange * (0.95 - tactics.endgamePaintBoost * 0.3)
-    : BATTLE_CONFIG.shotRange * 1.05;
-  const hpRatio = self.hp / Math.max(1, self.maxHp);
-  const lowHpThreshold = 0.28 + tactics.fightCaution * 0.2;
+  // 5. 交戦判定（プロンプト focus_enemy / paint_unpainted / endgameRush 反映）
+  const enemyVisible =
+    nearestEnemy !== null &&
+    nearestEnemyDist <= BATTLE_CONFIG.shotRange * 1.15 &&
+    hasLineOfSight(arena, self.x, self.z, nearestEnemy.x, nearestEnemy.z);
+
+  let engageRange = BATTLE_CONFIG.shotRange * (0.9 + aimNorm * 0.18);
+  if (activePromptAction === 'focus_enemy') {
+    engageRange = BATTLE_CONFIG.shotRange * 1.2;
+  } else if (activePromptAction === 'paint_unpainted') {
+    engageRange = BATTLE_CONFIG.shotRange * 0.45;
+  } else if (isEndgame) {
+    engageRange = BATTLE_CONFIG.shotRange * (1.0 - endgameNorm * 0.52);
+  }
 
   if (
     nearestEnemy &&
@@ -424,37 +688,17 @@ export function decideAiCommand(
     const dirX = dx * invDist;
     const dirZ = dz * invDist;
 
-    // 瀕死かつ自色上なら潜伏退避
-    if (hpRatio < lowHpThreshold && self.onOwnInk) {
-      const steer = steerToward(
-        arena,
-        self,
-        self.x - dirX * 3,
-        self.z - dirZ * 3,
-        enemyPaint,
-        ownPaint,
-      );
-      return {
-        moveX: steer.moveX,
-        moveZ: steer.moveZ,
-        aimX: nearestEnemy.x,
-        aimZ: nearestEnemy.z,
-        fire: false,
-        swim: true,
-      };
-    }
-
-    // 距離維持しつつ左右へストレーフしながら射撃
     const strafeSign =
-      (Math.floor(remainingSec * 0.5) + self.id.charCodeAt(1)) % 2 === 0
+      (Math.floor(remainingSec * 0.6) + self.id.charCodeAt(1)) % 2 === 0
         ? 1
         : -1;
     const radialFactor =
-      nearestEnemyDist < 2.6 ? -0.65 : nearestEnemyDist > 4.6 ? 0.55 : 0.0;
+      nearestEnemyDist < 2.8 ? -0.65 : nearestEnemyDist > 4.6 ? 0.55 : 0.0;
+    const strafeScale = 0.3 + aimNorm * 0.75;
     const targetMoveX =
-      self.x + (dirX * radialFactor - dirZ * strafeSign * 0.9) * 2.0;
+      self.x + (dirX * radialFactor - dirZ * strafeSign * strafeScale) * 2.0;
     const targetMoveZ =
-      self.z + (dirZ * radialFactor + dirX * strafeSign * 0.9) * 2.0;
+      self.z + (dirZ * radialFactor + dirX * strafeSign * strafeScale) * 2.0;
     const steer = steerToward(
       arena,
       self,
@@ -462,78 +706,136 @@ export function decideAiCommand(
       targetMoveZ,
       enemyPaint,
       ownPaint,
+      stealthNorm,
     );
 
-    const aimJitterX = (rng.next() - 0.5) * 0.35;
-    const aimJitterZ = (rng.next() - 0.5) * 0.35;
+    const aim = computeAimPoint(
+      self,
+      nearestEnemy.x,
+      nearestEnemy.z,
+      nearestEnemy.vx ?? 0,
+      nearestEnemy.vz ?? 0,
+      aimNorm,
+      rng,
+    );
     return {
       moveX: steer.moveX,
       moveZ: steer.moveZ,
-      aimX: nearestEnemy.x + aimJitterX,
-      aimZ: nearestEnemy.z + aimJitterZ,
+      aimX: aim.aimX,
+      aimZ: aim.aimZ,
       fire: true,
       swim: false,
     };
   }
 
-  // 3. 未塗装・敵色セルの探索（味方とレーンを分散させつつ全域を塗る）
-  const laneBias = self.id.endsWith('1') ? -1 : 1;
+  // 6. 陣地塗り・高台制圧・レーン展開ターゲット探索
   const centerX = (arena.width - 1) * 0.5;
   const centerZ = (arena.height - 1) * 0.5;
-  const centerFalloff = Math.max(10, arena.width * 0.65);
-  const allySpreadRadius = arena.width >= 24 ? 5.5 : 4.0;
-  const enemyWeight = isEndgame ? 2.8 + tactics.endgamePaintBoost * 0.6 : 2.5;
-  const neutralWeight = isEndgame ? 2.2 : 2.0;
+  const centerFalloff = Math.max(9, arena.width * 0.62);
+  const allySpreadRadius =
+    (arena.width >= 24 ? 6.5 : 4.5) * (0.4 + spreadNorm * 0.9);
+  const effectiveEndgameBoost = isEndgame ? endgameNorm : 0;
+  const enemyWeight =
+    2.4 +
+    effectiveEndgameBoost * 1.1 +
+    (activePromptAction === 'paint_unpainted' ? 0.8 : 0);
+  const neutralWeight =
+    1.9 +
+    effectiveEndgameBoost * 0.5 +
+    (activePromptAction === 'paint_unpainted' ? 0.6 : 0);
+
+  const laneBias = self.id.endsWith('1') ? -1 : 1;
+  const forceCenter = activePromptAction === 'take_center';
+  const forceSplit = activePromptAction === 'split_flank';
+  const stride = arena.width >= 24 ? 2 : 1;
 
   let bestTargetX = centerX;
   let bestTargetZ = centerZ;
   let bestTargetScore = Number.NEGATIVE_INFINITY;
 
-  // 射程内の最も価値が高い塗りセルも同時に探す
   let bestPaintAimX = centerX;
   let bestPaintAimZ = centerZ;
   let bestPaintAimScore = Number.NEGATIVE_INFINITY;
 
-  for (const cell of arena.cells) {
-    if (!cell.paintable || !cell.walkable) continue;
-    if (cell.paint === ownPaint) continue;
+  for (let gz = 0; gz < arena.height; gz += stride) {
+    for (let gx = 0; gx < arena.width; gx += stride) {
+      const cell = arena.cells[gz * arena.width + gx];
+      if (!cell?.paintable || !cell.walkable) continue;
+      if (cell.paint === ownPaint && !forceCenter) continue;
+      if (forceCenter && cell.height < 2) continue;
 
-    const baseVal = cell.paint === enemyPaint ? enemyWeight : neutralWeight;
-    const dist = Math.hypot(cell.x - self.x, cell.z - self.z);
-    const centerDist = Math.hypot(cell.x - centerX, cell.z - centerZ);
-    const centerBonus = isEndgame
-      ? 0.15
-      : Math.max(0, 1.0 - centerDist / centerFalloff) * 0.6;
-
-    // 味方ユニットと同じ場所へ固まらないように分散ボーナスを付与
-    let allyPenalty = 0;
-    if (ally) {
-      const allyDist = Math.hypot(cell.x - ally.x, cell.z - ally.z);
-      if (allyDist < allySpreadRadius) {
-        allyPenalty = (allySpreadRadius - allyDist) * 0.35;
+      const dist = Math.hypot(cell.x - self.x, cell.z - self.z);
+      const singleVal =
+        cell.paint === enemyPaint
+          ? enemyWeight
+          : cell.paint === ownPaint
+            ? 0.2
+            : neutralWeight;
+      let baseVal: number;
+      if (clusterNorm > 0.05) {
+        const density = scoreClusterDensity(
+          arena,
+          cell.x,
+          cell.z,
+          enemyPaint,
+          ownPaint,
+          enemyWeight,
+          neutralWeight,
+        );
+        const noiseAmp = Math.max(0, 1 - clusterNorm * 1.6) * 1.65;
+        baseVal =
+          singleVal * (1 - clusterNorm) +
+          density * 1.55 * clusterNorm +
+          (noiseAmp > 0 ? rng.next() * noiseAmp : 0);
+      } else {
+        // 極低 clusterScan: 近場のランダム単発セルへふらつきやすい
+        baseVal = (cell.paint === enemyPaint ? 1.4 : 1.2) + rng.next() * 1.8;
       }
-    }
 
-    // ユニットごとの緩やかな左右レーン選好（対角線 (x - z) に沿って分離）
-    const diag = (cell.x - cell.z) / arena.width;
-    const laneBonus = diag * laneBias * 0.35;
-    const highBonus = cell.height >= 2 ? 0.25 : 0;
+      const centerDist = Math.hypot(cell.x - centerX, cell.z - centerZ);
+      const centerBonus =
+        Math.max(0, 1.0 - centerDist / centerFalloff) *
+        (0.2 + highGroundNorm * 1.15);
+      const highBonus =
+        cell.height >= 2 ? (forceCenter ? 2.4 : 0.1 + highGroundNorm * 1.4) : 0;
 
-    const moveScore =
-      (baseVal + centerBonus + laneBonus + highBonus - allyPenalty) /
-      (1.8 + dist * 0.85);
-    if (moveScore > bestTargetScore) {
-      bestTargetScore = moveScore;
-      bestTargetX = cell.x;
-      bestTargetZ = cell.z;
-    }
+      // 味方分散（teamSpread / split_flank）
+      let allyPenalty = 0;
+      if (ally && (spreadNorm > 0.05 || forceSplit)) {
+        const allyDist = Math.hypot(cell.x - ally.x, cell.z - ally.z);
+        if (allyDist < allySpreadRadius) {
+          allyPenalty =
+            (allySpreadRadius - allyDist) *
+            (0.25 + spreadNorm * 0.55 + (forceSplit ? 0.5 : 0));
+        }
+      }
 
-    if (dist >= 0.7 && dist <= BATTLE_CONFIG.shotRange * 0.92) {
-      const aimScore = baseVal / (1.0 + Math.abs(dist - 3.4) * 0.45);
-      if (aimScore > bestPaintAimScore) {
-        bestPaintAimScore = aimScore;
-        bestPaintAimX = cell.x;
-        bestPaintAimZ = cell.z;
+      // 外周/側面レーン選好（flankStealth / teamSpread / split_flank）
+      const diag = (cell.x - cell.z) / arena.width;
+      const laneWeight =
+        spreadNorm * 0.65 + stealthNorm * 0.3 + (forceSplit ? 0.7 : 0);
+      const laneBonus = diag * laneBias * laneWeight;
+
+      const moveScore =
+        (baseVal + centerBonus + highBonus + laneBonus - allyPenalty) /
+        (1.6 + dist * (0.95 - clusterNorm * 0.22));
+      if (moveScore > bestTargetScore) {
+        bestTargetScore = moveScore;
+        bestTargetX = cell.x;
+        bestTargetZ = cell.z;
+      }
+
+      if (
+        cell.paint !== ownPaint &&
+        dist >= 0.8 &&
+        dist <= BATTLE_CONFIG.shotRange * 0.94
+      ) {
+        const aimScore = baseVal / (1.0 + Math.abs(dist - 3.6) * 0.4);
+        if (aimScore > bestPaintAimScore) {
+          bestPaintAimScore = aimScore;
+          bestPaintAimX = cell.x;
+          bestPaintAimZ = cell.z;
+        }
       }
     }
   }
@@ -545,15 +847,17 @@ export function decideAiCommand(
     bestTargetZ,
     enemyPaint,
     ownPaint,
+    stealthNorm,
   );
   const distToGoal = Math.hypot(bestTargetX - self.x, bestTargetZ - self.z);
 
-  // 遠くの未塗装領域まで自色上を高速移動する際は潜伏ダッシュを活用
+  // 高 flankStealth は自色上での長距離移動を潜伏高速滑走する
+  const transitDistThreshold = 5.4 - stealthNorm * 2.8;
   const fastTransitSwim =
+    stealthNorm >= 0.25 &&
     self.onOwnInk &&
-    bestPaintAimScore < 0 &&
-    distToGoal > 3.2 &&
-    tactics.stealthSkill >= 0.4;
+    bestPaintAimScore < 0.8 &&
+    distToGoal > transitDistThreshold;
 
   if (fastTransitSwim) {
     return {
@@ -566,30 +870,23 @@ export function decideAiCommand(
     };
   }
 
-  // 敵インク上なら即座に進行方向を塗って脱出する
-  const sweepAngle =
-    Math.sin(remainingSec * 3.1 + self.id.charCodeAt(0)) * 0.45;
-  const aimX =
-    bestPaintAimScore > 0
-      ? bestPaintAimX + (rng.next() - 0.5) * 0.5
-      : self.x +
-        (steer.moveX * Math.cos(sweepAngle) -
-          steer.moveZ * Math.sin(sweepAngle)) *
-          3.6;
-  const aimZ =
-    bestPaintAimScore > 0
-      ? bestPaintAimZ + (rng.next() - 0.5) * 0.5
-      : self.z +
-        (steer.moveX * Math.sin(sweepAngle) +
-          steer.moveZ * Math.cos(sweepAngle)) *
-          3.6;
+  // 低 aimLead は無駄撃ち・射線ブレが多い
+  const rawAimX =
+    bestPaintAimScore > 0 ? bestPaintAimX : self.x + steer.moveX * 3.8;
+  const rawAimZ =
+    bestPaintAimScore > 0 ? bestPaintAimZ : self.z + steer.moveZ * 3.8;
+
+  const aim = computeAimPoint(self, rawAimX, rawAimZ, 0, 0, aimNorm, rng);
+  // 低 aimLead では塗り対象がない場所でも無駄撃ちしやすいが、高 aimLead は無駄撃ちを抑える
+  const hasUsefulShot =
+    bestPaintAimScore > 0 || self.onEnemyInk || aimNorm < 0.35;
 
   return {
     moveX: steer.moveX,
     moveZ: steer.moveZ,
-    aimX,
-    aimZ,
-    fire: self.ink >= BATTLE_CONFIG.inkCostPerShot,
-    swim: false,
+    aimX: aim.aimX,
+    aimZ: aim.aimZ,
+    fire: hasUsefulShot && self.ink >= BATTLE_CONFIG.inkCostPerShot,
+    swim: !hasUsefulShot && self.onOwnInk && stealthNorm >= 0.25,
   };
 }

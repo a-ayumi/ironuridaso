@@ -9,6 +9,7 @@ import type { CommentaryEvent, MatchResult, WorldMetrics } from '../core/world';
 export interface HudCallbacks {
   onStartManual: () => void;
   onStartSpectate: () => void;
+  onOpenManager: () => void;
   onSelectStage: (stageId: StageId) => void;
   onToggleStage: () => void;
   onLoadSaved: () => void;
@@ -62,6 +63,7 @@ export class HudController {
   private readonly inkTextVal: HTMLElement;
   private readonly unitBadgeEl: HTMLElement;
 
+  private readonly managerBtn: HTMLButtonElement;
   private readonly stageBtn: HTMLButtonElement;
   private readonly modeBtn: HTMLButtonElement;
   private readonly speedBtn: HTMLButtonElement;
@@ -76,12 +78,14 @@ export class HudController {
   private toastTimer: number | null = null;
 
   private readonly titleOverlayEl: HTMLElement;
+  private readonly titleCareerStripEl: HTMLElement;
   private readonly titleStageSmallBtn: HTMLButtonElement;
   private readonly titleStageLargeBtn: HTMLButtonElement;
   private readonly titleLoadBtn: HTMLButtonElement;
 
   private readonly resultOverlayEl: HTMLElement;
   private readonly resultWinnerEl: HTMLElement;
+  private readonly resultPromoEl: HTMLElement;
   private readonly resultWhitePctEl: HTMLElement;
   private readonly resultBlackPctEl: HTMLElement;
   private readonly resultWhiteBar: HTMLElement;
@@ -190,6 +194,13 @@ export class HudController {
     const controls = document.createElement('div');
     controls.className = 'hud-controls';
 
+    this.managerBtn = this.createButton(
+      'D | 育成・リーグ',
+      false,
+      callbacks.onOpenManager,
+    );
+    this.managerBtn.classList.add('hud-button-league');
+
     this.stageBtn = this.createButton(
       '大(90s)',
       false,
@@ -215,6 +226,7 @@ export class HudController {
     const rematchBtn = this.createButton('再戦', false, callbacks.onRematch);
 
     controls.append(
+      this.managerBtn,
       this.stageBtn,
       this.modeBtn,
       this.speedBtn,
@@ -239,7 +251,7 @@ export class HudController {
     const feedTitle = document.createElement('span');
     feedTitle.textContent = '実況ログ';
     this.feedMetaEl = document.createElement('span');
-    this.feedMetaEl.textContent = 'KO 0 / PT 0';
+    this.feedMetaEl.textContent = 'KO 0 / CR 0 / PT 0';
     feedHeader.append(feedTitle, this.feedMetaEl);
 
     this.feedListEl = document.createElement('ul');
@@ -266,7 +278,7 @@ export class HudController {
 
     const titleKicker = document.createElement('p');
     titleKicker.className = 'hud-card-kicker';
-    titleKicker.textContent = 'STAGE B-2 / MONOCHROME PROTOTYPE';
+    titleKicker.textContent = 'STAGE C / AI PROGRESSION & LEAGUE MOC';
 
     const titleHeading = document.createElement('h1');
     titleHeading.className = 'hud-card-title';
@@ -274,8 +286,11 @@ export class HudController {
 
     const titleDesc = document.createElement('p');
     titleDesc.className = 'hud-card-desc';
-    titleDesc.textContent =
-      '2 vs 2 塗り・潜伏・陣取りプロトタイプ（手動TPS / AI観戦俯瞰）';
+    titleDesc.textContent = '2 vs 2 塗り・潜伏バトル × 8知性AI育成＆D〜Sリーグ';
+
+    this.titleCareerStripEl = document.createElement('div');
+    this.titleCareerStripEl.className = 'hud-career-strip';
+    this.titleCareerStripEl.textContent = 'D ルーキー | CR 120 | 研究PT 25';
 
     // ステージ選択トグル（小 16x16 / 大 24x24）
     const stageSelector = document.createElement('div');
@@ -320,6 +335,11 @@ export class HudController {
       false,
       callbacks.onStartSpectate,
     );
+    const titleManagerBtn = this.createButton(
+      '育成・リーグを開く',
+      false,
+      callbacks.onOpenManager,
+    );
     this.titleLoadBtn = this.createButton(
       '続きから',
       false,
@@ -327,11 +347,17 @@ export class HudController {
     );
     this.titleLoadBtn.disabled = !hasSaved;
 
-    titleActions.append(startManualBtn, startSpectateBtn, this.titleLoadBtn);
+    titleActions.append(
+      startManualBtn,
+      startSpectateBtn,
+      titleManagerBtn,
+      this.titleLoadBtn,
+    );
     titleCard.append(
       titleKicker,
       titleHeading,
       titleDesc,
+      this.titleCareerStripEl,
       stageSelector,
       titleHint,
       titleActions,
@@ -352,6 +378,10 @@ export class HudController {
     this.resultWinnerEl = document.createElement('h2');
     this.resultWinnerEl.className = 'hud-card-title';
     this.resultWinnerEl.textContent = '引き分け';
+
+    this.resultPromoEl = document.createElement('div');
+    this.resultPromoEl.className = 'hud-promo-banner hud-promo-banner-hidden';
+    this.resultPromoEl.textContent = '';
 
     const resultScoreRow = document.createElement('div');
     resultScoreRow.className = 'hud-result-score';
@@ -376,9 +406,9 @@ export class HudController {
     this.resultKdEl = kdCell.valueEl;
     const paintedCell = this.createResultCell('自機 塗りマス数');
     this.resultPaintedEl = paintedCell.valueEl;
-    const rewardCell = this.createResultCell('獲得研究PT');
+    const rewardCell = this.createResultCell('獲得 CR / 研究PT');
     this.resultRewardEl = rewardCell.valueEl;
-    const recordCell = this.createResultCell('通算 勝利 / PT');
+    const recordCell = this.createResultCell('現在リーグ / 所持');
     this.resultRecordEl = recordCell.valueEl;
 
     resultGrid.append(
@@ -395,11 +425,17 @@ export class HudController {
       true,
       callbacks.onRematch,
     );
-    resultActions.append(playAgainBtn);
+    const resultManagerBtn = this.createButton(
+      '育成・リーグを開く',
+      false,
+      callbacks.onOpenManager,
+    );
+    resultActions.append(playAgainBtn, resultManagerBtn);
 
     resultCard.append(
       resultKicker,
       this.resultWinnerEl,
+      this.resultPromoEl,
       resultScoreRow,
       resultBar,
       resultGrid,
@@ -478,6 +514,9 @@ export class HudController {
       metrics.playerUnit.swimming && metrics.playerUnit.alive,
     );
 
+    this.managerBtn.textContent = `${metrics.leagueName} | 育成`;
+    this.titleCareerStripEl.textContent = `${metrics.leagueName}（${metrics.leagueWins}/${metrics.leagueWinsRequired}勝）｜ CR ${metrics.credits} ｜ 研究PT ${metrics.researchPts}`;
+
     this.stageBtn.textContent = formatStageButtonLabel(metrics.stageId);
     this.titleStageSmallBtn.classList.toggle(
       'hud-stage-option-active',
@@ -494,7 +533,7 @@ export class HudController {
       metrics.controlMode === 'spectate',
     );
     this.speedBtn.textContent = `${metrics.simSpeed}x`;
-    this.speedBtn.classList.toggle('hud-button-active', metrics.simSpeed === 2);
+    this.speedBtn.classList.toggle('hud-button-active', metrics.simSpeed > 1);
     this.qualityBtn.textContent = this.formatQualityLabel(metrics.quality);
     this.pauseBtn.textContent =
       metrics.sceneState === 'paused' ? '再開' : '一時停止';
@@ -506,7 +545,7 @@ export class HudController {
     this.crosshairEl.classList.toggle('hud-crosshair-hidden', !showTpsUi);
     this.tpsHintEl.classList.toggle('hud-tps-hint-hidden', !showTpsUi);
 
-    this.feedMetaEl.textContent = `KO ${metrics.totalKOs} / PT ${metrics.researchPts}`;
+    this.feedMetaEl.textContent = `KO ${metrics.totalKOs} / CR ${metrics.credits} / PT ${metrics.researchPts}`;
     this.renderCommentary(commentary);
 
     if (metrics.sceneState === 'title') {
@@ -573,14 +612,20 @@ export class HudController {
 
   private renderResult(metrics: WorldMetrics, result: MatchResult): void {
     this.resultWinnerEl.textContent = formatWinnerLabel(result);
+    if (result.promoted) {
+      this.resultPromoEl.textContent = `リーグ昇格！「${result.leagueName}」へ昇格しました`;
+      this.resultPromoEl.classList.remove('hud-promo-banner-hidden');
+    } else {
+      this.resultPromoEl.classList.add('hud-promo-banner-hidden');
+    }
     this.resultWhitePctEl.textContent = `白 ${formatRatioPercent(result.whiteRatio)}`;
     this.resultBlackPctEl.textContent = `黒 ${formatRatioPercent(result.blackRatio)}`;
     this.resultWhiteBar.style.width = formatRatioPercent(result.whiteRatio);
     this.resultBlackBar.style.width = formatRatioPercent(result.blackRatio);
     this.resultKdEl.textContent = `${result.playerKills} / ${result.playerDeaths}`;
     this.resultPaintedEl.textContent = `${result.playerPainted} マス`;
-    this.resultRewardEl.textContent = `+${result.rewardPts} PT`;
-    this.resultRecordEl.textContent = `${metrics.wins}勝 / ${metrics.researchPts} PT`;
+    this.resultRewardEl.textContent = `+${result.rewardCredits} CR / +${result.rewardPts} PT`;
+    this.resultRecordEl.textContent = `${metrics.leagueName}｜${metrics.credits} CR`;
   }
 
   setHasSaved(hasSaved: boolean): void {
@@ -596,7 +641,7 @@ export class HudController {
     this.toastTimer = window.setTimeout(() => {
       this.toastEl.classList.add('hud-status-toast-hidden');
       this.toastTimer = null;
-    }, 2400);
+    }, 2800);
   }
 
   private formatControlMode(mode: ControlMode): string {

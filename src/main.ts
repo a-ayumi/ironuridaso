@@ -4,6 +4,7 @@ import {
   type ControlMode,
   type QualityLevel,
   SAVE_KEY,
+  type SimSpeed,
   STAGE_PRESETS,
   type StageId,
   WORLD_CONFIG,
@@ -13,6 +14,7 @@ import { attachDebugBridge } from './debug/debugBridge';
 import { DioramaRenderer } from './render/dioramaRenderer';
 import { HudController } from './ui/hud';
 import { InputController } from './ui/inputController';
+import { ManagerPanel, type ManagerTab } from './ui/managerPanel';
 
 interface BootOptions {
   seed: number;
@@ -53,6 +55,12 @@ function readRawSave(): unknown | null {
   }
 }
 
+function nextSimSpeed(current: SimSpeed): SimSpeed {
+  if (current === 1) return 2;
+  if (current === 2) return 4;
+  return 1;
+}
+
 function bootstrap(): void {
   const appEl = document.getElementById('app');
   if (!appEl) {
@@ -74,7 +82,7 @@ function bootstrap(): void {
 
   const saveToStorage = (): boolean => {
     try {
-      const payload = JSON.stringify(world.toSaveData());
+      const payload = JSON.stringify(world.toSaveData(Date.now()));
       window.localStorage.setItem(SAVE_KEY, payload);
       hud.setHasSaved(true);
       hud.showToast('セーブデータを保存しました');
@@ -105,7 +113,14 @@ function bootstrap(): void {
     currentSeed = world.getMetrics().seed;
     renderer.setQuality(world.quality);
     syncVisuals();
-    hud.showToast('セーブデータを復元しました');
+    const idle = world.getPendingIdleCredits(Date.now());
+    if (idle.credits > 0) {
+      hud.showToast(
+        `復元完了：放置収益 +${idle.credits} CR を「育成・リーグ」から回収できます`,
+      );
+    } else {
+      hud.showToast('セーブデータを復元しました');
+    }
     return { ok: true };
   };
 
@@ -120,7 +135,7 @@ function bootstrap(): void {
     syncVisuals();
   };
 
-  const applySimSpeed = (speed: 1 | 2): void => {
+  const applySimSpeed = (speed: SimSpeed): void => {
     world.setSimSpeed(speed);
     syncVisuals();
   };
@@ -141,6 +156,31 @@ function bootstrap(): void {
     hud.showToast(`新しい試合を開始しました (seed: ${currentSeed})`);
   };
 
+  const openManager = (tab?: ManagerTab): void => {
+    input.exitPointerLock();
+    managerPanel.open(tab);
+    syncVisuals();
+  };
+
+  const closeManager = (): void => {
+    managerPanel.close();
+    syncVisuals();
+  };
+
+  const runQuickMatch = (count = 1) => {
+    const summary = world.simulateQuickMatches(count);
+    managerPanel.setQuickMatchSummary(summary);
+    syncVisuals();
+    return summary;
+  };
+
+  const runBenchmark = (matches = 10) => {
+    const report = world.runBenchmark(matches);
+    managerPanel.setBenchmarkReport(report);
+    syncVisuals();
+    return report;
+  };
+
   const hud = new HudController(
     appEl,
     {
@@ -153,6 +193,9 @@ function bootstrap(): void {
         world.setControlMode('spectate');
         world.start();
         syncVisuals();
+      },
+      onOpenManager: () => {
+        openManager();
       },
       onSelectStage: (stageId) => {
         applyStage(stageId, false);
@@ -180,8 +223,7 @@ function bootstrap(): void {
         );
       },
       onToggleSimSpeed: () => {
-        const nextSpeed: 1 | 2 = world.getMetrics().simSpeed === 1 ? 2 : 1;
-        applySimSpeed(nextSpeed);
+        applySimSpeed(nextSimSpeed(world.getMetrics().simSpeed));
       },
       onToggleQuality: () => {
         applyQuality(world.quality === 'high' ? 'low' : 'high');
@@ -205,6 +247,82 @@ function bootstrap(): void {
     hasSavedInitial,
   );
 
+  const managerPanel = new ManagerPanel(appEl, {
+    getCareer: () => world.getCareer(),
+    getPendingIdleCredits: () => world.getPendingIdleCredits(Date.now()),
+    onClaimIdleCredits: () => {
+      const res = world.claimIdleCredits(Date.now());
+      syncVisuals();
+      return res;
+    },
+    onStartLeagueMatch: (mode) => {
+      currentSeed = (currentSeed + 17) >>> 0;
+      world.startLeagueMatch(mode, currentSeed);
+      syncVisuals();
+      hud.showToast(
+        `${world.getMetrics().leagueName} のリーグ戦を開始しました`,
+      );
+    },
+    onQuickMatch: (count) => runQuickMatch(count),
+    onAdjustStat: (memberId, key, delta) => {
+      const ok = world.adjustStat(memberId, key, delta);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onResetStats: (memberId) => {
+      const ok = world.resetStats(memberId);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onBuyStatCap: (memberId) => {
+      const ok = world.buyStatCap(memberId);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onUpgradeGear: (memberId, slot) => {
+      const ok = world.upgradeGear(memberId, slot);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onAdjustIntel: (memberId, key, delta) => {
+      const ok = world.adjustIntel(memberId, key, delta);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onResetIntel: (memberId) => {
+      const ok = world.resetIntel(memberId);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onApplyPreset: (memberId, preset) => {
+      const ok = world.applyPreset(memberId, preset);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onBuyIqCap: (memberId) => {
+      const ok = world.buyIqCap(memberId);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onBuyPromptSlot: (memberId) => {
+      const ok = world.buyPromptSlot(memberId);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onUpdatePrompt: (memberId, slotIndex, patch) => {
+      const ok = world.updatePrompt(memberId, slotIndex, patch);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onRunBenchmark: (matches) => runBenchmark(matches),
+    onNotify: (message) => {
+      hud.showToast(message);
+    },
+    onOpenStateChange: () => {
+      syncVisuals();
+    },
+  });
+
   const canvasEl =
     appEl.querySelector<HTMLCanvasElement>('canvas.stage-canvas') ?? appEl;
   const input = new InputController({
@@ -215,6 +333,7 @@ function bootstrap(): void {
       renderer.setTpsYaw(renderer.getTpsYaw() + deltaYaw);
     },
     isManualPlaying: () => {
+      if (managerPanel.isOpen()) return false;
       const m = world.getMetrics();
       return m.sceneState === 'playing' && m.controlMode === 'manual';
     },
@@ -225,11 +344,16 @@ function bootstrap(): void {
 
   const syncVisuals = (): void => {
     const metrics = world.getMetrics();
-    input.setTouchVisible(
-      metrics.sceneState === 'playing' && metrics.controlMode === 'manual',
-    );
+    const allowTouch =
+      !managerPanel.isOpen() &&
+      metrics.sceneState === 'playing' &&
+      metrics.controlMode === 'manual';
+    input.setTouchVisible(allowTouch);
     renderer.sync(world);
     hud.update(metrics, world.getCommentary());
+    if (managerPanel.isOpen()) {
+      managerPanel.render();
+    }
     if (renderEnabled) {
       renderer.render();
     }
@@ -249,9 +373,20 @@ function bootstrap(): void {
       const wasActive = world.sceneGraph.getState() === 'playing';
       applyStage(stageId, wasActive);
     },
+    onOpenManager: openManager,
+    onCloseManager: closeManager,
+    onRunBenchmark: runBenchmark,
+    onQuickMatch: runQuickMatch,
     onSave: saveToStorage,
     onLoadSaved: loadFromStorage,
   });
+
+  // 非オートスタート起動時に保存済みデータがあれば放置収益案内を表示
+  if (!opts.autostart && hasSavedInitial) {
+    hud.showToast(
+      '保存データがあります。「続きから」で再開・放置収益回収ができます',
+    );
+  }
 
   syncVisuals();
 
@@ -299,6 +434,10 @@ function bootstrap(): void {
     const rawDt = (now - lastFrameAt) / 1000;
     lastFrameAt = now;
     lastRenderAt = now;
+
+    if (managerPanel.isOpen()) {
+      return;
+    }
 
     const maxDt = WORLD_CONFIG.fixedDt * WORLD_CONFIG.maxSubstepsPerFrame;
     const clampedDt = Math.min(Math.max(0, rawDt), maxDt);

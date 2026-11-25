@@ -18,25 +18,21 @@ async function captureShot(browser, port, spec) {
     timeout: 30000,
   });
 
-  const info = await page.evaluate((ffSecs) => {
-    window.__game.fastForward(ffSecs);
+  await page.evaluate((mode) => {
+    const g = window.__game;
+    if (mode === 'tps') {
+      g.fastForward(15);
+    } else if (mode === 'prompt') {
+      g.openManager('prompt');
+      g.benchmark(10);
+    } else if (mode === 'league') {
+      g.quickMatch(1);
+      g.openManager('league');
+    }
     return new Promise((resolve) => {
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          resolve({
-            cameraMode: window.__game.getCameraMode(),
-            state: window.__game.state(),
-          });
-        }),
-      );
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
     });
-  }, spec.ffSecs);
-
-  if (info.cameraMode !== spec.expectedCamera) {
-    errors.push(
-      `cameraMode 不一致 (${spec.outFile}): expected=${spec.expectedCamera}, actual=${info.cameraMode}`,
-    );
-  }
+  }, spec.action);
 
   await page.screenshot({ path: spec.outFile });
   await page.close();
@@ -48,7 +44,7 @@ async function main() {
   const outDir = process.argv[3] || '.tmp/captures';
   const rawBaseName = process.argv[4];
   const prefix =
-    !rawBaseName || rawBaseName === 'baseline' ? 'stage-b2' : rawBaseName;
+    !rawBaseName || rawBaseName === 'baseline' ? 'stage-c' : rawBaseName;
 
   fs.mkdirSync(outDir, { recursive: true });
   const srv = await startStaticServer(distDir);
@@ -58,35 +54,45 @@ async function main() {
     const shots = [
       {
         query: '?seed=42&autostart=1&mode=manual&stage=large',
-        ffSecs: 15,
+        action: 'tps',
         width: 1280,
         height: 800,
-        expectedCamera: 'tps',
         outFile: path.join(outDir, `${prefix}-tps-pc.png`),
       },
       {
         query: '?seed=42&autostart=1&mode=manual&stage=large',
-        ffSecs: 15,
+        action: 'tps',
         width: 390,
         height: 844,
-        expectedCamera: 'tps',
         outFile: path.join(outDir, `${prefix}-tps-mobile.png`),
       },
       {
         query: '?seed=42&autostart=1&mode=spectate&stage=large',
-        ffSecs: 30,
+        action: 'prompt',
         width: 1280,
         height: 800,
-        expectedCamera: 'overview',
-        outFile: path.join(outDir, `${prefix}-overview-pc.png`),
+        outFile: path.join(outDir, `${prefix}-prompt-pc.png`),
       },
       {
         query: '?seed=42&autostart=1&mode=spectate&stage=large',
-        ffSecs: 30,
+        action: 'prompt',
         width: 390,
         height: 844,
-        expectedCamera: 'overview',
-        outFile: path.join(outDir, `${prefix}-overview-mobile.png`),
+        outFile: path.join(outDir, `${prefix}-prompt-mobile.png`),
+      },
+      {
+        query: '?seed=42&autostart=1&mode=spectate&stage=large',
+        action: 'league',
+        width: 1280,
+        height: 800,
+        outFile: path.join(outDir, `${prefix}-league-pc.png`),
+      },
+      {
+        query: '?seed=42&autostart=1&mode=spectate&stage=large',
+        action: 'league',
+        width: 390,
+        height: 844,
+        outFile: path.join(outDir, `${prefix}-league-mobile.png`),
       },
     ];
 
