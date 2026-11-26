@@ -56,9 +56,50 @@ body {
   transform: translate(-50%, -50%);
   pointer-events: none;
   z-index: 4;
+  transition: transform 0.08s ease;
+}
+
+.hud-crosshair-hit {
+  transform: translate(-50%, -50%) scale(1.42) rotate(45deg);
 }
 
 .hud-crosshair-hidden {
+  display: none;
+}
+
+/* TPS 被弾時の画面端モノクロビネットフラッシュ */
+.hud-damage-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 42px 8px var(--color-border-strong);
+  z-index: 3;
+}
+
+.hud-damage-vignette-hidden {
+  display: none;
+}
+
+/* 迷路 TPS 用ゴール方向ガイド */
+.hud-maze-compass {
+  position: absolute;
+  left: 50%;
+  top: 34%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  padding: 3px 10px;
+  background: var(--color-surface-glass);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-text);
+  white-space: nowrap;
+  z-index: 4;
+}
+
+.hud-maze-compass-hidden {
   display: none;
 }
 
@@ -1490,6 +1531,22 @@ body {
   font-size: 10px;
   line-height: 1.35;
   color: var(--color-text-muted);
+}
+
+.quick-dock-prompt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  padding-top: var(--space-xs);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.quick-dock-prompt-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  margin-right: 2px;
 }
 
 @media (max-width: 899px) {

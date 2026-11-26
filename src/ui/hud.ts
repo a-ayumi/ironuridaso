@@ -64,6 +64,8 @@ function formatClearReason(result: MatchResult): string {
 export class HudController {
   private readonly root: HTMLElement;
   private readonly bottomWrap: HTMLElement;
+  private readonly damageVignetteEl: HTMLElement;
+  private readonly mazeCompassEl: HTMLElement;
   private readonly crosshairEl: HTMLElement;
   private readonly tpsHintEl: HTMLElement;
 
@@ -118,6 +120,16 @@ export class HudController {
   ) {
     this.root = document.createElement('div');
     this.root.className = 'hud-root';
+
+    // 被弾モノクロビネット
+    this.damageVignetteEl = document.createElement('div');
+    this.damageVignetteEl.className =
+      'hud-damage-vignette hud-damage-vignette-hidden';
+
+    // 手動 TPS 迷路ゴール方向ガイド
+    this.mazeCompassEl = document.createElement('div');
+    this.mazeCompassEl.className = 'hud-maze-compass hud-maze-compass-hidden';
+    this.mazeCompassEl.textContent = '↑ ゴール正面';
 
     // 手動 TPS モード専用クロスヘア
     this.crosshairEl = document.createElement('div');
@@ -468,6 +480,8 @@ export class HudController {
     this.resultOverlayEl.append(resultCard);
 
     this.root.append(
+      this.damageVignetteEl,
+      this.mazeCompassEl,
       this.crosshairEl,
       topbar,
       this.bottomWrap,
@@ -526,7 +540,11 @@ export class HudController {
       : 'WASD移動 / クリックで視点ロック / Q・E・右ドラッグ旋回 / 左長押し・Space発射 / Shift・右長押し潜伏';
   }
 
-  update(metrics: WorldMetrics, commentary: readonly CommentaryEvent[]): void {
+  update(
+    metrics: WorldMetrics,
+    commentary: readonly CommentaryEvent[],
+    goalRelAngleRad?: number | null,
+  ): void {
     this.timerVal.textContent = `${Math.max(0, metrics.remainingSec).toFixed(1)}s`;
     const isUrgent =
       metrics.sceneState === 'playing' &&
@@ -539,7 +557,7 @@ export class HudController {
       const bDist = metrics.goalDistanceBlack;
       this.whitePctVal.textContent = `白 残${wDist !== null ? wDist.toFixed(1) : '--'}`;
       this.blackPctVal.textContent = `黒 残${bDist !== null ? bDist.toFixed(1) : '--'}`;
-      const maxSpan = Math.max(metrics.gridWidth, 16);
+      const maxSpan = Math.max(metrics.gridWidth * 1.8, 36);
       const wWidth =
         wDist !== null
           ? Math.max(4, Math.min(50, (1 - wDist / maxSpan) * 50))
@@ -598,7 +616,44 @@ export class HudController {
     const showTpsUi =
       metrics.sceneState === 'playing' && metrics.controlMode === 'manual';
     this.crosshairEl.classList.toggle('hud-crosshair-hidden', !showTpsUi);
+    this.crosshairEl.classList.toggle(
+      'hud-crosshair-hit',
+      showTpsUi && metrics.playerUnit.hitFlash,
+    );
+    this.damageVignetteEl.classList.toggle(
+      'hud-damage-vignette-hidden',
+      !(showTpsUi && metrics.playerUnit.damageFlash),
+    );
     this.tpsHintEl.classList.toggle('hud-tps-hint-hidden', !showTpsUi);
+
+    const showCompass =
+      showTpsUi &&
+      metrics.battleMode === 'maze' &&
+      metrics.playerUnit.alive &&
+      goalRelAngleRad !== undefined &&
+      goalRelAngleRad !== null;
+    this.mazeCompassEl.classList.toggle(
+      'hud-maze-compass-hidden',
+      !showCompass,
+    );
+    if (
+      showCompass &&
+      goalRelAngleRad !== undefined &&
+      goalRelAngleRad !== null
+    ) {
+      const absA = Math.abs(goalRelAngleRad);
+      let arrow = '↑ ゴール正面';
+      if (absA >= Math.PI * 0.72) {
+        arrow = '↓ ゴール背後';
+      } else if (absA > Math.PI * 0.22) {
+        arrow = goalRelAngleRad > 0 ? 'ゴール 右 →' : '← ゴール 左';
+      }
+      const distNote =
+        metrics.goalDistanceWhite !== null
+          ? ` (残${metrics.goalDistanceWhite.toFixed(1)})`
+          : '';
+      this.mazeCompassEl.textContent = `${arrow}${distNote}`;
+    }
 
     this.feedMetaEl.textContent = `KO ${metrics.totalKOs} / CR ${metrics.credits} / PT ${metrics.researchPts}`;
     this.renderCommentary(commentary);
@@ -620,7 +675,9 @@ export class HudController {
   private resolveUnitBadge(metrics: WorldMetrics): string {
     if (metrics.sceneState === 'paused') return '一時停止';
     if (metrics.sceneState === 'gameover') return '終了';
-    if (!metrics.playerUnit.alive) return '復帰待ち';
+    if (!metrics.playerUnit.alive) {
+      return `復帰 ${metrics.playerUnit.respawnTimer.toFixed(1)}s`;
+    }
     if (metrics.playerUnit.swimming) return '潜伏中';
     return metrics.controlMode === 'spectate' ? 'AI観戦' : 'TPS';
   }

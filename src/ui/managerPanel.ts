@@ -35,7 +35,12 @@ import {
   type StatKey,
 } from '../core/progression';
 import type { BenchmarkReport, QuickMatchSummary } from '../core/world';
-import { type RadarAxis, RadarChart } from './radarChart';
+import {
+  type RadarAxis,
+  RadarChart,
+  SHORT_INTEL_LABELS,
+  SHORT_STAT_LABELS,
+} from './radarChart';
 
 export type ManagerTab = 'league' | 'roster' | 'prompt';
 
@@ -77,24 +82,6 @@ const PRESET_ORDER: readonly IntelPresetId[] = [
   'ambush',
   'center',
 ];
-
-const SHORT_STAT_LABELS: Record<StatKey, string> = {
-  paintPower: '塗り',
-  mobility: '機動',
-  inkEfficiency: '効率',
-  combat: '火力',
-};
-
-const SHORT_INTEL_LABELS: Record<IntelKey, string> = {
-  clusterScan: '索敵',
-  highGroundFocus: '高台',
-  flankStealth: '潜伏',
-  inkDiscipline: '節約',
-  aimLead: '偏差',
-  retreatSense: '離脱',
-  teamSpread: '分散',
-  endgameRush: '終盤',
-};
 
 function formatPercent(ratio: number): string {
   return `${(Math.max(0, Math.min(1, ratio)) * 100).toFixed(1)}%`;

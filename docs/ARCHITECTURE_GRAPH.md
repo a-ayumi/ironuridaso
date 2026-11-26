@@ -86,6 +86,7 @@ flowchart LR
   m_src_ui_quickTuneDock_ts --> m_src_core_progression_ts
   m_src_ui_quickTuneDock_ts --> m_src_ui_managerPanel_ts
   m_src_ui_quickTuneDock_ts --> m_src_ui_radarChart_ts
+  m_src_ui_radarChart_ts --> m_src_core_progression_ts
   m_tests_sim_test_ts --> m_src_config_constants_ts
   m_tests_sim_test_ts --> m_src_core_arenaMap_ts
   m_tests_sim_test_ts --> m_src_core_navGraph_ts

@@ -18,7 +18,7 @@ import {
   type ArenaMap,
   createArenaByStage,
   getArenaCell,
-  getPaintStats,
+  type PaintStats,
   paintCircle,
   teamToPaint,
 } from './arenaMap';
@@ -231,6 +231,9 @@ export interface WorldMetrics {
     readonly ink: number;
     readonly swimming: boolean;
     readonly alive: boolean;
+    readonly respawnTimer: number;
+    readonly hitFlash: boolean;
+    readonly damageFlash: boolean;
     readonly kills: number;
     readonly deaths: number;
     readonly paintedTiles: number;
@@ -321,6 +324,22 @@ export class GameWorld {
   private nextCommentaryId = 1;
   private nextFxEventId = 1;
   private paintVersion = 1;
+  private cachedStatsArena: ArenaMap | null = null;
+  private cachedStatsVersion = -1;
+  private cachedPaintStats: PaintStats = {
+    paintableTotal: 0,
+    whiteCount: 0,
+    blackCount: 0,
+    neutralCount: 0,
+    whiteRatio: 0,
+    blackRatio: 0,
+  };
+  private cachedAiContext: BattleAiContext = {
+    whiteRatio: 0,
+    blackRatio: 0,
+    centerWhiteCount: 0,
+    centerBlackCount: 0,
+  };
   private elapsedSec = 0;
   private stepCount = 0;
   private substepAccumulator = 0;
@@ -332,6 +351,8 @@ export class GameWorld {
   private lastLeadEventSec = -10;
   private endgameAnnounced = false;
   private lastCountdownSec = 11;
+  private lastPlayerHitSec = -10;
+  private lastPlayerDamagedSec = -10;
   private quickMatchNonce = 0;
 
   private playerInput: UnitCommand = {
@@ -448,6 +469,9 @@ export class GameWorld {
     this.lastLeadEventSec = -10;
     this.endgameAnnounced = false;
     this.lastCountdownSec = 11;
+    this.lastPlayerHitSec = -10;
+    this.lastPlayerDamagedSec = -10;
+    this.cachedStatsVersion = -1;
     this.playerInput = {
       moveX: 0,
       moveZ: 0,
@@ -783,12 +807,27 @@ export class GameWorld {
     }
   }
 
-  private computeBattleAiContext(): BattleAiContext {
+  private ensureBoardStatsCache(): {
+    readonly stats: PaintStats;
+    readonly aiContext: BattleAiContext;
+  } {
+    if (
+      this.cachedStatsArena === this.arena &&
+      this.cachedStatsVersion === this.paintVersion
+    ) {
+      return {
+        stats: this.cachedPaintStats,
+        aiContext: this.cachedAiContext,
+      };
+    }
+
     let paintableTotal = 0;
     let whiteCount = 0;
     let blackCount = 0;
+    let neutralCount = 0;
     let centerWhiteCount = 0;
     let centerBlackCount = 0;
+
     for (const cell of this.arena.cells) {
       if (!cell.paintable) continue;
       paintableTotal += 1;
@@ -798,14 +837,38 @@ export class GameWorld {
       } else if (cell.paint === 2) {
         blackCount += 1;
         if (cell.height >= 2) centerBlackCount += 1;
+      } else {
+        neutralCount += 1;
       }
     }
-    return {
-      whiteRatio: paintableTotal > 0 ? whiteCount / paintableTotal : 0,
-      blackRatio: paintableTotal > 0 ? blackCount / paintableTotal : 0,
+
+    const whiteRatio = paintableTotal > 0 ? whiteCount / paintableTotal : 0;
+    const blackRatio = paintableTotal > 0 ? blackCount / paintableTotal : 0;
+    this.cachedPaintStats = {
+      paintableTotal,
+      whiteCount,
+      blackCount,
+      neutralCount,
+      whiteRatio,
+      blackRatio,
+    };
+    this.cachedAiContext = {
+      whiteRatio,
+      blackRatio,
       centerWhiteCount,
       centerBlackCount,
     };
+    this.cachedStatsArena = this.arena;
+    this.cachedStatsVersion = this.paintVersion;
+
+    return {
+      stats: this.cachedPaintStats,
+      aiContext: this.cachedAiContext,
+    };
+  }
+
+  private computeBattleAiContext(): BattleAiContext {
+    return this.ensureBoardStatsCache().aiContext;
   }
 
   private stepFixed(dt: number): void {
@@ -1400,6 +1463,12 @@ export class GameWorld {
   private applyHit(proj: InternalProjectile, target: InternalUnit): void {
     target.hp = Math.max(0, target.hp - proj.damage);
     target.timeSinceDamage = 0;
+    if (proj.ownerId === this.units[0]?.id) {
+      this.lastPlayerHitSec = this.elapsedSec;
+    }
+    if (target.isPlayerSlot) {
+      this.lastPlayerDamagedSec = this.elapsedSec;
+    }
     this.applySplash(
       proj.ownerId,
       target.x,
@@ -1449,7 +1518,7 @@ export class GameWorld {
 
   private checkLeadChange(): void {
     if (this.elapsedSec - this.lastLeadEventSec < 6) return;
-    const stats = getPaintStats(this.arena);
+    const stats = this.ensureBoardStatsCache().stats;
     const diff = stats.whiteRatio - stats.blackRatio;
     if (Math.abs(diff) < 0.035) return;
 
@@ -1470,10 +1539,17 @@ export class GameWorld {
   private getTeamGoalDistance(team: TeamId): number | null {
     const goal = this.arena.goalPoint;
     if (!goal) return null;
+    const distMap = this.arena.goalDistanceMap;
     let best = Number.POSITIVE_INFINITY;
     for (const u of this.units) {
       if (u.team !== team) continue;
-      const d = Math.hypot(u.x - goal.x, u.z - goal.z);
+      const gx = Math.max(0, Math.min(this.arena.width - 1, Math.round(u.x)));
+      const gz = Math.max(0, Math.min(this.arena.height - 1, Math.round(u.z)));
+      const bfsSteps = distMap ? distMap[gz * this.arena.width + gx] : -1;
+      const d =
+        bfsSteps !== undefined && bfsSteps >= 0
+          ? bfsSteps + Math.hypot(u.x - gx, u.z - gz) * 0.5
+          : Math.hypot(u.x - goal.x, u.z - goal.z);
       if (d < best) best = d;
     }
     return Number.isFinite(best) ? Number(best.toFixed(2)) : null;
@@ -1524,7 +1600,7 @@ export class GameWorld {
   }
 
   private finishMatchByTimeout(): void {
-    const stats = getPaintStats(this.arena);
+    const stats = this.ensureBoardStatsCache().stats;
     if (this.arena.battleMode === 'maze' && this.arena.goalPoint) {
       const dw = this.getTeamGoalDistance('white') ?? 999;
       const db = this.getTeamGoalDistance('black') ?? 999;
@@ -1557,7 +1633,7 @@ export class GameWorld {
     clearReason: MatchClearReason,
     mazeWinnerName: string | null,
   ): void {
-    const stats = getPaintStats(this.arena);
+    const stats = this.ensureBoardStatsCache().stats;
     const player = this.units[0];
     const playerKills = player ? player.kills : 0;
     const playerDeaths = player ? player.deaths : 0;
@@ -1711,11 +1787,17 @@ export class GameWorld {
   }
 
   getMetrics(): WorldMetrics {
-    const stats = getPaintStats(this.arena);
+    const stats = this.ensureBoardStatsCache().stats;
     const player = this.units[0];
     const matchDurationSec = this.getMatchDurationSec();
     const remainingSec = Math.max(0, matchDurationSec - this.elapsedSec);
     const league = getLeagueDefinition(this.career.leagueIndex);
+    const hitFlash =
+      this.elapsedSec >= this.lastPlayerHitSec &&
+      this.elapsedSec - this.lastPlayerHitSec <= 0.18;
+    const damageFlash =
+      this.elapsedSec >= this.lastPlayerDamagedSec &&
+      this.elapsedSec - this.lastPlayerDamagedSec <= 0.28;
 
     return {
       seed: this.seed,
@@ -1756,6 +1838,9 @@ export class GameWorld {
         ink: Number((player ? player.ink : 0).toFixed(2)),
         swimming: player ? player.swimming : false,
         alive: player ? player.alive : false,
+        respawnTimer: Number((player ? player.respawnTimer : 0).toFixed(2)),
+        hitFlash,
+        damageFlash,
         kills: player ? player.kills : 0,
         deaths: player ? player.deaths : 0,
         paintedTiles: player ? player.paintedTiles : 0,
@@ -1866,7 +1951,7 @@ export class GameWorld {
     this.sceneGraph.setStateUnsafe(data.scene);
 
     if (data.scene === 'gameover') {
-      const stats = getPaintStats(this.arena);
+      const stats = this.ensureBoardStatsCache().stats;
       const winner: TeamId | 'draw' =
         stats.whiteCount > stats.blackCount
           ? 'white'

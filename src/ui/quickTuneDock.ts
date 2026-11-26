@@ -13,11 +13,19 @@ import {
   type IntelPresetId,
   type MemberBuild,
   type MemberId,
+  PROMPT_ACTION_LABELS,
+  PROMPT_CONDITION_LABELS,
+  type PromptRule,
   STAT_KEYS,
   type StatKey,
 } from '../core/progression';
 import type { ManagerTab } from './managerPanel';
-import { type RadarAxis, RadarChart } from './radarChart';
+import {
+  type RadarAxis,
+  RadarChart,
+  SHORT_INTEL_LABELS,
+  SHORT_STAT_LABELS,
+} from './radarChart';
 
 type ChartKind = 'stats' | 'intel';
 
@@ -29,27 +37,14 @@ export interface QuickTuneDockCallbacks {
   onResetIntel: (memberId: MemberId) => boolean;
   onApplyPreset: (memberId: MemberId, preset: IntelPresetId) => boolean;
   onSelectShotPattern: (memberId: MemberId, pattern: ShotPatternId) => boolean;
+  onUpdatePrompt: (
+    memberId: MemberId,
+    slotIndex: number,
+    patch: Partial<PromptRule>,
+  ) => boolean;
   onOpenManager: (tab: ManagerTab) => void;
   onToggleOpen: (open: boolean) => void;
 }
-
-const SHORT_STAT_LABELS: Record<StatKey, string> = {
-  paintPower: '塗り',
-  mobility: '機動',
-  inkEfficiency: '効率',
-  combat: '火力',
-};
-
-const SHORT_INTEL_LABELS: Record<IntelKey, string> = {
-  clusterScan: '索敵',
-  highGroundFocus: '高台',
-  flankStealth: '潜伏',
-  inkDiscipline: '節約',
-  aimLead: '偏差',
-  retreatSense: '離脱',
-  teamSpread: '分散',
-  endgameRush: '終盤',
-};
 
 const SHORT_SHOT_LABELS: Record<ShotPatternId, string> = {
   standard: '標準',
@@ -83,6 +78,7 @@ export class QuickTuneDock {
   private readonly presetRow: HTMLElement;
   private readonly shotBtns: Record<ShotPatternId, HTMLButtonElement>;
   private readonly shotDescEl: HTMLElement;
+  private readonly promptRow: HTMLElement;
 
   private openFlag = false;
   private visibleInScene = false;
@@ -230,7 +226,11 @@ export class QuickTuneDock {
     this.shotDescEl = document.createElement('div');
     this.shotDescEl.className = 'quick-dock-shot-desc';
 
-    shotSection.append(shotHead, shotGrid, this.shotDescEl);
+    // 作戦プロンプト ON/OFF クイック切替行
+    this.promptRow = document.createElement('div');
+    this.promptRow.className = 'quick-dock-prompt-row';
+
+    shotSection.append(shotHead, shotGrid, this.shotDescEl, this.promptRow);
 
     this.root.append(
       header,
@@ -329,5 +329,27 @@ export class QuickTuneDock {
       );
     }
     this.shotDescEl.textContent = SHOT_PATTERNS[member.shotPattern].desc;
+
+    this.promptRow.replaceChildren();
+    const promptTag = document.createElement('span');
+    promptTag.className = 'quick-dock-prompt-label';
+    promptTag.textContent = '作戦:';
+    this.promptRow.append(promptTag);
+
+    for (let i = 0; i < member.promptSlots; i++) {
+      const rule = member.prompts[i];
+      if (!rule) continue;
+      const btn = this.createBtn(
+        `#${i + 1}:${rule.enabled ? 'ON' : 'OFF'}`,
+        () => {
+          this.callbacks.onUpdatePrompt(this.selectedMember, i, {
+            enabled: !rule.enabled,
+          });
+        },
+      );
+      btn.classList.toggle('quick-dock-btn-active', rule.enabled);
+      btn.title = `${PROMPT_CONDITION_LABELS[rule.when]} → ${PROMPT_ACTION_LABELS[rule.action]}`;
+      this.promptRow.append(btn);
+    }
   }
 }

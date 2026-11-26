@@ -439,6 +439,11 @@ function bootstrap(): void {
       }
       return ok;
     },
+    onUpdatePrompt: (memberId, slotIndex, patch) => {
+      const ok = world.updatePrompt(memberId, slotIndex, patch);
+      if (ok) syncVisuals();
+      return ok;
+    },
     onOpenManager: (tab) => {
       openManager(tab);
     },
@@ -447,6 +452,19 @@ function bootstrap(): void {
       syncVisuals();
     },
   });
+
+  const computeGoalRelAngleRad = (
+    metrics: ReturnType<typeof world.getMetrics>,
+  ): number | null => {
+    const goal = world.getArena().goalPoint;
+    if (!goal || metrics.battleMode !== 'maze') return null;
+    const dx = goal.x - metrics.playerUnit.x;
+    const dz = goal.z - metrics.playerUnit.z;
+    const yaw = renderer.getTpsYaw();
+    const fwdDot = dx * Math.sin(yaw) + dz * Math.cos(yaw);
+    const rightDot = dx * -Math.cos(yaw) + dz * Math.sin(yaw);
+    return Math.atan2(rightDot, fwdDot);
+  };
 
   const syncVisuals = (): void => {
     const metrics = world.getMetrics();
@@ -462,7 +480,7 @@ function bootstrap(): void {
     hud.setQuickDockOpen(dockOpen);
     hud.setSoundEnabled(world.soundEnabled);
     renderer.sync(world);
-    hud.update(metrics, world.getCommentary());
+    hud.update(metrics, world.getCommentary(), computeGoalRelAngleRad(metrics));
     if (managerPanel.isOpen()) {
       managerPanel.render();
     }
@@ -608,7 +626,7 @@ function bootstrap(): void {
     quickDock.setState(dockOpen, dockSceneVisible);
     hud.setQuickDockOpen(dockOpen);
     renderer.sync(world);
-    hud.update(metrics, world.getCommentary());
+    hud.update(metrics, world.getCommentary(), computeGoalRelAngleRad(metrics));
     if (renderEnabled) {
       renderer.render();
     }

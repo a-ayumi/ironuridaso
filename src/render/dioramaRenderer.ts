@@ -151,6 +151,7 @@ export class DioramaRenderer {
 
   private readonly unitVisuals = new Map<string, UnitVisual>();
   private readonly activeProjectiles = new Map<number, THREE.Mesh>();
+  private readonly activeProjectileIdSet = new Set<number>();
   private readonly prevProjectilePos = new Map<
     number,
     { x: number; z: number }
@@ -1044,7 +1045,8 @@ export class DioramaRenderer {
 
   private syncProjectiles(world: GameWorld): void {
     const projectiles = world.getProjectiles();
-    const activeIds = new Set<number>();
+    const activeIds = this.activeProjectileIdSet;
+    activeIds.clear();
     for (const p of projectiles) {
       activeIds.add(p.id);
     }
@@ -1475,6 +1477,7 @@ export class DioramaRenderer {
     this.materials.length = 0;
 
     this.activeProjectiles.clear();
+    this.activeProjectileIdSet.clear();
     this.prevProjectilePos.clear();
     this.projectilePool.length = 0;
     this.activeParticles.length = 0;

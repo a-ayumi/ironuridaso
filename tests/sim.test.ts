@@ -648,4 +648,45 @@ describe('GameWorld 陣取りステージの決定論・早送り整合性・バ
     );
     expect(w1Shots.some((e) => e.pattern === 'spread')).toBe(true);
   });
+
+  it('迷路レースは迂回コース（最短歩数20+）で到達率100%かつ 6 秒以上の駆け引きで決着する', () => {
+    const world = new GameWorld(42, 'low', 'maze');
+    const arena = world.getArena();
+    expect(arena.reachability.flatCutCount).toBe(0);
+    expect(arena.reachability.reachableRatio).toBe(1);
+    const spawn = arena.spawns.white[0];
+    expect(spawn).toBeDefined();
+    if (spawn && arena.goalDistanceMap) {
+      const startSteps =
+        arena.goalDistanceMap[spawn.z * arena.width + spawn.x] ?? -1;
+      expect(startSteps).toBeGreaterThanOrEqual(20);
+    }
+
+    world.setControlMode('spectate');
+    world.start();
+    world.fastForward(STAGE_PRESETS.maze.durationSec);
+    const metrics = world.getMetrics();
+    expect(metrics.sceneState).toBe('gameover');
+    expect(metrics.elapsedSec).toBeGreaterThanOrEqual(6);
+    expect(['maze_goal', 'maze_distance']).toContain(
+      metrics.matchResult?.clearReason,
+    );
+  });
+
+  it('全5種ショットパターン（standard/spread/burst/sniper/lob）それぞれで正常完走しバランスが機能する', () => {
+    const patterns = ['standard', 'spread', 'burst', 'sniper', 'lob'] as const;
+    for (const pattern of patterns) {
+      const world = new GameWorld(42, 'low', 'small');
+      world.setShotPattern('w1', pattern);
+      world.setShotPattern('w2', pattern);
+      world.setControlMode('spectate');
+      world.start();
+      world.fastForward(STAGE_PRESETS.small.durationSec);
+
+      const m = world.getMetrics();
+      expect(m.sceneState).toBe('gameover');
+      expect(m.whiteRatio).toBeGreaterThan(0.2);
+      expect(m.blackRatio).toBeGreaterThan(0.15);
+    }
+  });
 });

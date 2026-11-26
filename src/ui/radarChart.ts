@@ -1,3 +1,23 @@
+import type { IntelKey, StatKey } from '../core/progression';
+
+export const SHORT_STAT_LABELS: Record<StatKey, string> = {
+  paintPower: '塗り',
+  mobility: '機動',
+  inkEfficiency: '効率',
+  combat: '火力',
+};
+
+export const SHORT_INTEL_LABELS: Record<IntelKey, string> = {
+  clusterScan: '索敵',
+  highGroundFocus: '高台',
+  flankStealth: '潜伏',
+  inkDiscipline: '節約',
+  aimLead: '偏差',
+  retreatSense: '離脱',
+  teamSpread: '分散',
+  endgameRush: '終盤',
+};
+
 const VIEW_SIZE = 240;
 const CENTER = VIEW_SIZE * 0.5;
 const MAX_RADIUS = 56;

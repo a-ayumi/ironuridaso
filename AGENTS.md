@@ -81,7 +81,7 @@ HTML 上で動作する Three.js + TypeScript + Vite 製ゲームプロジェク
 
 ## しくみ（機能を追加・変更したら1〜3行追記する）
 
-- **5 ステージ（迷路レース含む）＆ナビゲーション**: `arenaMap.ts` と `navGraph.ts` で `small`(16x16・60s) / `bridge`(18x18・75s) / `islands`(20x20・75s) / `large`(24x24・90s) / `maze`(20x20・90s 中央ゴール先着) を生成し、のぼり/おり別判定と A* 探索を提供。全 5 ステージで全平地セル到達可能（`flatCutCount === 0`, `reachableRatio === 1`）をテスト・スモークで担保する。
-- **5 種ショットカスタム・バトル AI・オフライン育成**: `progression.ts`・`battleAi.ts`・`world.ts` で 5 種ショットパターン（`standard` / `spread` / `burst` / `sniper` / `lob`・いつでも無料切替）、基礎能力4項目・ギア4部位・細分化8知性自由再配分・IF-THEN 作戦プロンプト・D〜S 自動リーグ・放置収益を実行。バトル中のパラメータ/弾種変更も稼働中白ユニットへ即座に反映される。
-- **デュアルカメラ 3D 演出・Web Audio 効果音・多角形クイック調整 UI**: `dioramaRenderer.ts` が迷路ゴールビーコン・5種弾形状・3D飛沫/潜伏波紋/KOパーティクル・TPS壁めり込み回避を描画し、`soundEngine.ts` がプロシージャル効果音を再生。`radarChart.ts`・`quickTuneDock.ts`・`managerPanel.ts`・`hud.ts` がバトル画面右側（モバイルは開閉パネル）のドラッグ伸縮 4角/8角レーダーチャートと管理画面 3 タブを提供する。
+- **5 ステージ（迷路レース含む）＆ナビゲーション**: `arenaMap.ts` と `navGraph.ts` で `small`(16x16・60s) / `bridge`(18x18・75s) / `islands`(20x20・75s) / `large`(24x24・90s) / `maze`(20x20・90s 二重迷路＋ゴール BFS 距離マップ) を生成し、のぼり/おり別判定と A* 探索を提供。全 5 ステージで全平地セル到達可能（`flatCutCount === 0`, `reachableRatio === 1`）をテスト・スモークで担保する。
+- **5 種ショットカスタム・バトル AI・オフライン育成**: `progression.ts`・`battleAi.ts`・`world.ts` で 5 種ショットパターン（`standard` / `spread` / `burst` / `sniper` / `lob`・いつでも無料切替）、基礎能力4項目・ギア4部位・細分化8知性自由再配分・IF-THEN 作戦プロンプト・D〜S 自動リーグ・放置収益を実行。`paintVersion` 連動の盤面統計キャッシュにより重複走査を抑えつつ、バトル中のパラメータ/弾種変更も稼働中白ユニットへ即座に反映される。
+- **デュアルカメラ 3D 演出・Web Audio 効果音・多角形クイック調整 UI**: `dioramaRenderer.ts` が迷路ゴールビーコン・5種弾形状・3D飛沫/潜伏波紋/KOパーティクル・TPS壁めり込み回避を描画し、`soundEngine.ts` がプロシージャル効果音を再生。`radarChart.ts`・`quickTuneDock.ts`・`managerPanel.ts`・`hud.ts` がバトル画面右側のドラッグ伸縮 4角/8角レーダーチャート・作戦 ON/OFF クイック切替・TPS 命中/被弾演出・迷路ゴール方向ガイドを提供する。
 - **セーブ検証**: `saveSchema.ts`（version 5, キー `ironuridaso_save_v1`）が Zod `superRefine` で `stageId` 別盤面塗り配列長・ユニット座標上限に加え、`shotPattern`・`soundEnabled`・各メンバーの `statPointsCap` / `iqPointsCap` 超過や `totalWins > totalMatches` を厳格検査し、改ざん・旧版・破損データ読込時は安全に破棄・フォールバックする。

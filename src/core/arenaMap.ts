@@ -1,4 +1,5 @@
 import {
+  BATTLE_CONFIG,
   type BattleMode,
   STAGE_PRESETS,
   type StageId,
@@ -6,6 +7,7 @@ import {
 } from '../config/constants';
 import {
   analyzeReachability,
+  canStep,
   type GridPoint,
   type NavCell,
   type NavGrid,
@@ -31,6 +33,7 @@ export interface ArenaMap {
   readonly stageId: StageId;
   readonly battleMode: BattleMode;
   readonly goalPoint: GridPoint | null;
+  readonly goalDistanceMap: Int16Array | null;
   readonly width: number;
   readonly height: number;
   readonly cells: ArenaCell[];
@@ -186,11 +189,15 @@ function finalizeArena(
     spawn: whiteSpawns[0] ?? { x: 1, z: Math.max(0, height - 2) },
   };
   const reachability = analyzeReachability(navGrid, navGrid.spawn);
+  const goalDistanceMap = goalPoint
+    ? computeGoalDistanceMap(navGrid, goalPoint)
+    : null;
 
   return {
     stageId,
     battleMode,
     goalPoint,
+    goalDistanceMap,
     width,
     height,
     cells,
@@ -201,6 +208,73 @@ function finalizeArena(
     navGrid,
     reachability,
   };
+}
+
+function computeGoalDistanceMap(
+  navGrid: NavGrid,
+  goalPoint: GridPoint,
+): Int16Array {
+  const total = navGrid.width * navGrid.height;
+  const dist = new Int16Array(total);
+  dist.fill(-1);
+
+  const gx = goalPoint.x;
+  const gz = goalPoint.z;
+  if (gx < 0 || gz < 0 || gx >= navGrid.width || gz >= navGrid.height) {
+    return dist;
+  }
+  const startIdx = gz * navGrid.width + gx;
+  const goalCell = navGrid.cells[startIdx];
+  if (!goalCell?.walkable) {
+    return dist;
+  }
+
+  dist[startIdx] = 0;
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+  queue[tail++] = startIdx;
+
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const;
+
+  while (head < tail) {
+    const curIdx = queue[head++] ?? 0;
+    const curCell = navGrid.cells[curIdx];
+    if (!curCell) continue;
+    const curDist = dist[curIdx] ?? 0;
+
+    for (const [dx, dz] of dirs) {
+      const nx = curCell.x + dx;
+      const nz = curCell.z + dz;
+      if (nx < 0 || nz < 0 || nx >= navGrid.width || nz >= navGrid.height) {
+        continue;
+      }
+      const nIdx = nz * navGrid.width + nx;
+      if ((dist[nIdx] ?? -1) !== -1) continue;
+      const nextCell = navGrid.cells[nIdx];
+      if (!nextCell?.walkable) continue;
+      // neighbor -> curCell へ移動できるセルへ距離を伝播する
+      if (
+        !canStep(
+          nextCell,
+          curCell,
+          BATTLE_CONFIG.maxClimb,
+          BATTLE_CONFIG.maxDrop,
+        )
+      ) {
+        continue;
+      }
+      dist[nIdx] = curDist + 1;
+      queue[tail++] = nIdx;
+    }
+  }
+
+  return dist;
 }
 
 function buildSmallLayout(ctx: ArenaBuilderContext): void {
@@ -415,58 +489,59 @@ function buildMazeLayout(ctx: ArenaBuilderContext): void {
   patchCell(9, 10, { height: 2 });
   patchCell(10, 10, { height: 2 });
 
-  // ショートカット段差スロープ（height=1.5）
-  patchSymmetric(3, 9, { height: 1.5 });
-  patchSymmetric(3, 10, { height: 1.5 });
-  patchSymmetric(9, 3, { height: 1.5 });
-  patchSymmetric(10, 3, { height: 1.5 });
-
-  // 点対称の迷路壁（h=3, walkable=false, paintable=false）。全通路 1〜2 マス幅で複数分岐を確保
+  // 点対称の二重迷路壁（h=3, walkable=false, paintable=false）
+  // 全平地到達率 100% を保ちつつ、スポーンから中央ゴールへの最短歩数を約 30+ 歩へ延長
   const mazeHalfWalls: readonly GridPoint[] = [
-    // 中央ゴール室の風車型エントランス壁
+    // 1. 中央ゴール室の外殻（z=7, z=12 を閉じ、西(7,8)と東(12,11)の2ゲートのみ開口）
     { x: 7, z: 7 },
     { x: 8, z: 7 },
     { x: 9, z: 7 },
-    { x: 7, z: 8 },
+    { x: 10, z: 7 },
+    { x: 11, z: 7 },
+    { x: 12, z: 7 },
     { x: 7, z: 9 },
-    // スポーン前方の水平迷路壁
-    { x: 3, z: 15 },
-    { x: 4, z: 15 },
-    { x: 5, z: 15 },
-    { x: 6, z: 15 },
-    { x: 7, z: 15 },
-    // 西・東の縦通路バッフル
-    { x: 4, z: 10 },
-    { x: 4, z: 11 },
-    { x: 4, z: 12 },
-    { x: 4, z: 13 },
-    // 内周バッフル
-    { x: 6, z: 12 },
+    { x: 7, z: 10 },
+    { x: 7, z: 11 },
+    // 2. スポーン前方（z=16, x=0..15 / 点対称 z=3, x=4..19）：外周迂回を強制
+    { x: 0, z: 16 },
+    { x: 1, z: 16 },
+    { x: 2, z: 16 },
+    { x: 3, z: 16 },
+    { x: 4, z: 16 },
+    { x: 5, z: 16 },
+    { x: 6, z: 16 },
+    { x: 7, z: 16 },
+    { x: 8, z: 16 },
+    { x: 9, z: 16 },
+    { x: 10, z: 16 },
+    { x: 11, z: 16 },
+    { x: 12, z: 16 },
+    { x: 13, z: 16 },
+    { x: 14, z: 16 },
+    { x: 15, z: 16 },
+    // 3. 中層リング横壁（z=13, x=5..14 / 点対称 z=6, x=5..14）
+    { x: 5, z: 13 },
     { x: 6, z: 13 },
     { x: 7, z: 13 },
     { x: 8, z: 13 },
     { x: 9, z: 13 },
-    // 外周コーナー分岐壁
-    { x: 2, z: 4 },
-    { x: 3, z: 4 },
-    { x: 4, z: 4 },
-    { x: 5, z: 4 },
-    { x: 2, z: 6 },
-    { x: 2, z: 7 },
-    { x: 2, z: 8 },
-    { x: 5, z: 6 },
-    { x: 5, z: 7 },
-    { x: 5, z: 8 },
-    { x: 6, z: 8 },
-    { x: 8, z: 2 },
-    { x: 8, z: 3 },
-    { x: 8, z: 4 },
-    // 追加迷路バッフル（直線ショートカットを曲げて駆け引きを増やす）
-    { x: 1, z: 12 },
-    { x: 2, z: 12 },
-    { x: 8, z: 16 },
-    { x: 9, z: 16 },
-    { x: 10, z: 16 },
+    { x: 10, z: 13 },
+    { x: 11, z: 13 },
+    { x: 12, z: 13 },
+    { x: 13, z: 13 },
+    { x: 14, z: 13 },
+    // 4. 中層リング縦壁（x=4, z=6..10, 12..14 / 点対称 x=15）：西(4,11)と東(15,8)から中層へ進入
+    { x: 4, z: 6 },
+    { x: 4, z: 7 },
+    { x: 4, z: 8 },
+    { x: 4, z: 9 },
+    { x: 4, z: 10 },
+    { x: 4, z: 12 },
+    { x: 4, z: 13 },
+    { x: 4, z: 14 },
+    // 5. 外周サイドバッフル（x=0..1, z=10 / 点対称 x=18..19, z=9）
+    { x: 0, z: 10 },
+    { x: 1, z: 10 },
   ];
   for (const wall of mazeHalfWalls) {
     patchSymmetric(wall.x, wall.z, {
@@ -475,6 +550,12 @@ function buildMazeLayout(ctx: ArenaBuilderContext): void {
       paintable: false,
     });
   }
+
+  // 外周段差ショートカット足場（height=1.5 で視認性・塗りの駆け引きを追加）
+  patchSymmetric(17, 11, { height: 1.5 });
+  patchSymmetric(17, 12, { height: 1.5 });
+  patchSymmetric(1, 7, { height: 1.5 });
+  patchSymmetric(2, 7, { height: 1.5 });
 }
 
 /**

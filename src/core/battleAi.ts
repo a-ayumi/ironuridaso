@@ -88,6 +88,18 @@ const FALLBACK_GEAR: GearLevels = {
   monitor: 1,
 };
 
+const STEER_ANGLE_OFFSETS = [
+  0,
+  Math.PI / 6,
+  -Math.PI / 6,
+  Math.PI / 3,
+  -Math.PI / 3,
+  Math.PI / 2,
+  -Math.PI / 2,
+  (Math.PI * 3) / 4,
+  -(Math.PI * 3) / 4,
+] as const;
+
 /**
  * 初期キャリアおよび D リーグ敵から既定ロスター（W-1, W-2, B-1, B-2）を生成する。
  */
@@ -194,18 +206,6 @@ function steerToward(
     return { moveX: 0, moveZ: 0 };
   }
   const baseAngle = Math.atan2(desiredZ, desiredX);
-  const angleOffsets = [
-    0,
-    Math.PI / 6,
-    -Math.PI / 6,
-    Math.PI / 3,
-    -Math.PI / 3,
-    Math.PI / 2,
-    -Math.PI / 2,
-    (Math.PI * 3) / 4,
-    -(Math.PI * 3) / 4,
-  ];
-
   const enemyPenalty = 0.2 + stealthNorm * 1.35;
   const ownBonus = 0.08 + stealthNorm * 0.55;
 
@@ -213,7 +213,7 @@ function steerToward(
   let bestDx = desiredX / desiredLen;
   let bestDz = desiredZ / desiredLen;
 
-  for (const offset of angleOffsets) {
+  for (const offset of STEER_ANGLE_OFFSETS) {
     const angle = baseAngle + offset;
     const dx = Math.cos(angle);
     const dz = Math.sin(angle);
