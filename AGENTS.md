@@ -81,7 +81,7 @@ HTML 上で動作する Three.js + TypeScript + Vite 製ゲームプロジェク
 
 ## しくみ（機能を追加・変更したら1〜3行追記する）
 
-- **大小 2 ステージ・ナビゲーション**: `arenaMap.ts` と `navGraph.ts` で `small`（16x16・60s）および `large`（24x24・90s、中央 6x6 高台・4方向スロープ・サイド回り込み・点対称遮蔽壁）を生成し、のぼり/おり別判定と A* 探索を提供。両ステージで全平地セル到達可能（`flatCutCount === 0`, `reachableRatio === 1`）をテスト・スモークで担保する。
-- **2 vs 2 塗り・潜伏・撃破バトルとオフライン AI 育成**: `progression.ts`・`battleAi.ts`・`world.ts` で 1x/2x/4x 対応の陣取りバトルに加え、基礎能力4項目・ギア4部位・細分化8知性パラメータ（上限内無料再配分＋4種プリセット）・IF-THEN 作戦プロンプト（最大3枠）・D〜S 5段階自動昇格リーグ・10試合勝率テスト・最大8時間クランプ放置収益を 100% オフライン決定論で実行する。
-- **デュアルカメラ白黒 MOC 描画と育成 UI**: `dioramaRenderer.ts` が手動参戦時は 3D 背後 TPS `PerspectiveCamera`（潜伏時ローアングル・床面照準リング付き）、AI 観戦時は全体俯瞰 `OrthographicCamera` へ自動切替し、`hud.ts`・`managerPanel.ts`・`inputController.ts` が PC/モバイル両対応のバトル操作と 3 タブ育成管理モーダルを提供する。
-- **セーブ検証**: `saveSchema.ts`（version 4, キー `ironuridaso_save_v1`）が Zod `superRefine` で `stageId` 別盤面塗り配列長・ユニット座標上限に加え、各メンバーの `statPointsCap` / `iqPointsCap` 超過や `totalWins > totalMatches` を厳格検査し、改ざん・旧 v3・破損データ読込時は安全に破棄・フォールバックする。
+- **5 ステージ（迷路レース含む）＆ナビゲーション**: `arenaMap.ts` と `navGraph.ts` で `small`(16x16・60s) / `bridge`(18x18・75s) / `islands`(20x20・75s) / `large`(24x24・90s) / `maze`(20x20・90s 中央ゴール先着) を生成し、のぼり/おり別判定と A* 探索を提供。全 5 ステージで全平地セル到達可能（`flatCutCount === 0`, `reachableRatio === 1`）をテスト・スモークで担保する。
+- **5 種ショットカスタム・バトル AI・オフライン育成**: `progression.ts`・`battleAi.ts`・`world.ts` で 5 種ショットパターン（`standard` / `spread` / `burst` / `sniper` / `lob`・いつでも無料切替）、基礎能力4項目・ギア4部位・細分化8知性自由再配分・IF-THEN 作戦プロンプト・D〜S 自動リーグ・放置収益を実行。バトル中のパラメータ/弾種変更も稼働中白ユニットへ即座に反映される。
+- **デュアルカメラ 3D 演出・Web Audio 効果音・多角形クイック調整 UI**: `dioramaRenderer.ts` が迷路ゴールビーコン・5種弾形状・3D飛沫/潜伏波紋/KOパーティクル・TPS壁めり込み回避を描画し、`soundEngine.ts` がプロシージャル効果音を再生。`radarChart.ts`・`quickTuneDock.ts`・`managerPanel.ts`・`hud.ts` がバトル画面右側（モバイルは開閉パネル）のドラッグ伸縮 4角/8角レーダーチャートと管理画面 3 タブを提供する。
+- **セーブ検証**: `saveSchema.ts`（version 5, キー `ironuridaso_save_v1`）が Zod `superRefine` で `stageId` 別盤面塗り配列長・ユニット座標上限に加え、`shotPattern`・`soundEnabled`・各メンバーの `statPointsCap` / `iqPointsCap` 超過や `totalWins > totalMatches` を厳格検査し、改ざん・旧版・破損データ読込時は安全に破棄・フォールバックする。

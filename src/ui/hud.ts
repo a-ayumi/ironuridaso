@@ -1,6 +1,7 @@
 import {
   type ControlMode,
   type QualityLevel,
+  STAGE_IDS,
   STAGE_PRESETS,
   type StageId,
 } from '../config/constants';
@@ -16,6 +17,8 @@ export interface HudCallbacks {
   onToggleControlMode: () => void;
   onToggleSimSpeed: () => void;
   onToggleQuality: () => void;
+  onToggleSound: () => void;
+  onToggleQuickDock: () => void;
   onTogglePause: () => void;
   onSave: () => void;
   onRematch: () => void;
@@ -42,7 +45,17 @@ function formatWinnerLabel(result: MatchResult): string {
 }
 
 function formatStageButtonLabel(stageId: StageId): string {
-  return stageId === 'small' ? '小(60s)' : '大(90s)';
+  return STAGE_PRESETS[stageId].shortLabel;
+}
+
+function formatClearReason(result: MatchResult): string {
+  if (result.clearReason === 'maze_goal') {
+    return `決着: 迷路ゴール先着（${result.mazeWinnerName ?? '到達'}）`;
+  }
+  if (result.clearReason === 'maze_distance') {
+    return '決着: タイムアップ・ゴール最短距離判定';
+  }
+  return '決着: 陣取り塗り面積判定';
 }
 
 /**
@@ -54,6 +67,7 @@ export class HudController {
   private readonly crosshairEl: HTMLElement;
   private readonly tpsHintEl: HTMLElement;
 
+  private readonly timerBox: HTMLElement;
   private readonly timerVal: HTMLElement;
   private readonly whitePctVal: HTMLElement;
   private readonly blackPctVal: HTMLElement;
@@ -68,6 +82,8 @@ export class HudController {
   private readonly modeBtn: HTMLButtonElement;
   private readonly speedBtn: HTMLButtonElement;
   private readonly qualityBtn: HTMLButtonElement;
+  private readonly soundBtn: HTMLButtonElement;
+  private readonly quickDockBtn: HTMLButtonElement;
   private readonly pauseBtn: HTMLButtonElement;
 
   private readonly feedListEl: HTMLUListElement;
@@ -79,13 +95,13 @@ export class HudController {
 
   private readonly titleOverlayEl: HTMLElement;
   private readonly titleCareerStripEl: HTMLElement;
-  private readonly titleStageSmallBtn: HTMLButtonElement;
-  private readonly titleStageLargeBtn: HTMLButtonElement;
+  private readonly titleStageButtons = new Map<StageId, HTMLButtonElement>();
   private readonly titleLoadBtn: HTMLButtonElement;
 
   private readonly resultOverlayEl: HTMLElement;
   private readonly resultWinnerEl: HTMLElement;
   private readonly resultPromoEl: HTMLElement;
+  private readonly resultReasonEl: HTMLElement;
   private readonly resultWhitePctEl: HTMLElement;
   private readonly resultBlackPctEl: HTMLElement;
   private readonly resultWhiteBar: HTMLElement;
@@ -126,15 +142,15 @@ export class HudController {
     statusRow.className = 'hud-status-row';
 
     // 残り時間
-    const timerBox = document.createElement('div');
-    timerBox.className = 'hud-timer-box';
+    this.timerBox = document.createElement('div');
+    this.timerBox.className = 'hud-timer-box';
     const timerLabel = document.createElement('span');
     timerLabel.className = 'hud-timer-label';
     timerLabel.textContent = '残り';
     this.timerVal = document.createElement('span');
     this.timerVal.className = 'hud-timer-value';
     this.timerVal.textContent = '90.0s';
-    timerBox.append(timerLabel, this.timerVal);
+    this.timerBox.append(timerLabel, this.timerVal);
 
     // 白 vs 黒 塗り率バー
     const turfWrap = document.createElement('div');
@@ -188,7 +204,7 @@ export class HudController {
     this.unitBadgeEl.textContent = '待機';
     inkWrap.append(inkLabel, inkTrack, this.inkTextVal, this.unitBadgeEl);
 
-    statusRow.append(timerBox, turfWrap, inkWrap);
+    statusRow.append(this.timerBox, turfWrap, inkWrap);
 
     // 操作ボタン群
     const controls = document.createElement('div');
@@ -217,6 +233,12 @@ export class HudController {
       false,
       callbacks.onToggleQuality,
     );
+    this.soundBtn = this.createButton('音: ON', false, callbacks.onToggleSound);
+    this.quickDockBtn = this.createButton(
+      '調整',
+      false,
+      callbacks.onToggleQuickDock,
+    );
     this.pauseBtn = this.createButton(
       '一時停止',
       false,
@@ -231,6 +253,8 @@ export class HudController {
       this.modeBtn,
       this.speedBtn,
       this.qualityBtn,
+      this.soundBtn,
+      this.quickDockBtn,
       this.pauseBtn,
       saveBtn,
       rematchBtn,
@@ -278,7 +302,7 @@ export class HudController {
 
     const titleKicker = document.createElement('p');
     titleKicker.className = 'hud-card-kicker';
-    titleKicker.textContent = 'STAGE C / AI PROGRESSION & LEAGUE MOC';
+    titleKicker.textContent = 'STAGE D / MULTISTAGE・SOUND & QUICK POLYGON';
 
     const titleHeading = document.createElement('h1');
     titleHeading.className = 'hud-card-title';
@@ -286,36 +310,31 @@ export class HudController {
 
     const titleDesc = document.createElement('p');
     titleDesc.className = 'hud-card-desc';
-    titleDesc.textContent = '2 vs 2 塗り・潜伏バトル × 8知性AI育成＆D〜Sリーグ';
+    titleDesc.textContent =
+      '2 vs 2 塗り＆迷路レース × 5種ショット＆多角形AI育成・D〜Sリーグ';
 
     this.titleCareerStripEl = document.createElement('div');
     this.titleCareerStripEl.className = 'hud-career-strip';
     this.titleCareerStripEl.textContent = 'D ルーキー | CR 120 | 研究PT 25';
 
-    // ステージ選択トグル（小 16x16 / 大 24x24）
+    // ステージ選択トグル（全 5 ステージ）
     const stageSelector = document.createElement('div');
     stageSelector.className = 'hud-stage-selector';
     stageSelector.setAttribute('role', 'group');
-    stageSelector.setAttribute('aria-label', 'ステージサイズ選択');
+    stageSelector.setAttribute('aria-label', 'ステージ選択');
 
-    this.titleStageSmallBtn = document.createElement('button');
-    this.titleStageSmallBtn.type = 'button';
-    this.titleStageSmallBtn.className = 'hud-stage-option';
-    this.titleStageSmallBtn.textContent = STAGE_PRESETS.small.label;
-    this.titleStageSmallBtn.addEventListener('click', () => {
-      callbacks.onSelectStage('small');
-    });
-
-    this.titleStageLargeBtn = document.createElement('button');
-    this.titleStageLargeBtn.type = 'button';
-    this.titleStageLargeBtn.className =
-      'hud-stage-option hud-stage-option-active';
-    this.titleStageLargeBtn.textContent = STAGE_PRESETS.large.label;
-    this.titleStageLargeBtn.addEventListener('click', () => {
-      callbacks.onSelectStage('large');
-    });
-
-    stageSelector.append(this.titleStageSmallBtn, this.titleStageLargeBtn);
+    for (const id of STAGE_IDS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hud-stage-option';
+      btn.textContent = STAGE_PRESETS[id].shortLabel;
+      btn.title = STAGE_PRESETS[id].desc;
+      btn.addEventListener('click', () => {
+        callbacks.onSelectStage(id);
+      });
+      this.titleStageButtons.set(id, btn);
+      stageSelector.append(btn);
+    }
 
     const titleHint = document.createElement('p');
     titleHint.className = 'hud-card-hint';
@@ -383,6 +402,10 @@ export class HudController {
     this.resultPromoEl.className = 'hud-promo-banner hud-promo-banner-hidden';
     this.resultPromoEl.textContent = '';
 
+    this.resultReasonEl = document.createElement('div');
+    this.resultReasonEl.className = 'hud-result-reason';
+    this.resultReasonEl.textContent = '';
+
     const resultScoreRow = document.createElement('div');
     resultScoreRow.className = 'hud-result-score';
     this.resultWhitePctEl = document.createElement('span');
@@ -436,6 +459,7 @@ export class HudController {
       resultKicker,
       this.resultWinnerEl,
       this.resultPromoEl,
+      this.resultReasonEl,
       resultScoreRow,
       resultBar,
       resultGrid,
@@ -483,6 +507,19 @@ export class HudController {
     return this.bottomWrap;
   }
 
+  getDockContainer(): HTMLElement {
+    return this.root;
+  }
+
+  setSoundEnabled(enabled: boolean): void {
+    this.soundBtn.textContent = enabled ? '音: ON' : '音: OFF';
+    this.soundBtn.classList.toggle('hud-button-active', enabled);
+  }
+
+  setQuickDockOpen(open: boolean): void {
+    this.quickDockBtn.classList.toggle('hud-button-active', open);
+  }
+
   setPointerLocked(locked: boolean): void {
     this.tpsHintEl.textContent = locked
       ? '視点ロック中: マウス旋回 / Esc解除 / WASD移動 / 左長押し・Space発射 / Shift・右長押し潜伏'
@@ -491,13 +528,36 @@ export class HudController {
 
   update(metrics: WorldMetrics, commentary: readonly CommentaryEvent[]): void {
     this.timerVal.textContent = `${Math.max(0, metrics.remainingSec).toFixed(1)}s`;
+    const isUrgent =
+      metrics.sceneState === 'playing' &&
+      metrics.remainingSec > 0 &&
+      metrics.remainingSec <= 10;
+    this.timerBox.classList.toggle('hud-timer-box-urgent', isUrgent);
 
-    const whitePctNum = Math.max(0, Math.min(100, metrics.whiteRatio * 100));
-    const blackPctNum = Math.max(0, Math.min(100, metrics.blackRatio * 100));
-    this.whitePctVal.textContent = `白 ${whitePctNum.toFixed(1)}%`;
-    this.blackPctVal.textContent = `黒 ${blackPctNum.toFixed(1)}%`;
-    this.turfWhiteBar.style.width = `${whitePctNum.toFixed(1)}%`;
-    this.turfBlackBar.style.width = `${blackPctNum.toFixed(1)}%`;
+    if (metrics.battleMode === 'maze') {
+      const wDist = metrics.goalDistanceWhite;
+      const bDist = metrics.goalDistanceBlack;
+      this.whitePctVal.textContent = `白 残${wDist !== null ? wDist.toFixed(1) : '--'}`;
+      this.blackPctVal.textContent = `黒 残${bDist !== null ? bDist.toFixed(1) : '--'}`;
+      const maxSpan = Math.max(metrics.gridWidth, 16);
+      const wWidth =
+        wDist !== null
+          ? Math.max(4, Math.min(50, (1 - wDist / maxSpan) * 50))
+          : 0;
+      const bWidth =
+        bDist !== null
+          ? Math.max(4, Math.min(50, (1 - bDist / maxSpan) * 50))
+          : 0;
+      this.turfWhiteBar.style.width = `${wWidth.toFixed(1)}%`;
+      this.turfBlackBar.style.width = `${bWidth.toFixed(1)}%`;
+    } else {
+      const whitePctNum = Math.max(0, Math.min(100, metrics.whiteRatio * 100));
+      const blackPctNum = Math.max(0, Math.min(100, metrics.blackRatio * 100));
+      this.whitePctVal.textContent = `白 ${whitePctNum.toFixed(1)}%`;
+      this.blackPctVal.textContent = `黒 ${blackPctNum.toFixed(1)}%`;
+      this.turfWhiteBar.style.width = `${whitePctNum.toFixed(1)}%`;
+      this.turfBlackBar.style.width = `${blackPctNum.toFixed(1)}%`;
+    }
 
     const inkPct = Math.max(
       0,
@@ -518,14 +578,9 @@ export class HudController {
     this.titleCareerStripEl.textContent = `${metrics.leagueName}（${metrics.leagueWins}/${metrics.leagueWinsRequired}勝）｜ CR ${metrics.credits} ｜ 研究PT ${metrics.researchPts}`;
 
     this.stageBtn.textContent = formatStageButtonLabel(metrics.stageId);
-    this.titleStageSmallBtn.classList.toggle(
-      'hud-stage-option-active',
-      metrics.stageId === 'small',
-    );
-    this.titleStageLargeBtn.classList.toggle(
-      'hud-stage-option-active',
-      metrics.stageId === 'large',
-    );
+    for (const [id, btn] of this.titleStageButtons.entries()) {
+      btn.classList.toggle('hud-stage-option-active', metrics.stageId === id);
+    }
 
     this.modeBtn.textContent = this.formatControlMode(metrics.controlMode);
     this.modeBtn.classList.toggle(
@@ -612,6 +667,7 @@ export class HudController {
 
   private renderResult(metrics: WorldMetrics, result: MatchResult): void {
     this.resultWinnerEl.textContent = formatWinnerLabel(result);
+    this.resultReasonEl.textContent = formatClearReason(result);
     if (result.promoted) {
       this.resultPromoEl.textContent = `リーグ昇格！「${result.leagueName}」へ昇格しました`;
       this.resultPromoEl.classList.remove('hud-promo-banner-hidden');

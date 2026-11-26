@@ -1,10 +1,11 @@
 import type {
   ControlMode,
   QualityLevel,
+  ShotPatternId,
   SimSpeed,
   StageId,
 } from '../config/constants';
-import type { CareerState } from '../core/progression';
+import type { CareerState, MemberId } from '../core/progression';
 import type {
   BenchmarkReport,
   GameWorld,
@@ -27,6 +28,9 @@ export interface GameDebugBridge {
   setControlMode: (mode: ControlMode) => void;
   setSimSpeed: (speed: SimSpeed) => void;
   setStage: (stageId: StageId) => void;
+  setSoundEnabled: (enabled: boolean) => void;
+  setShotPattern: (memberId: MemberId, pattern: ShotPatternId) => boolean;
+  setQuickDockOpen: (open: boolean) => void;
   getCameraMode: () => 'tps' | 'overview';
   openManager: (tab?: ManagerTab) => void;
   closeManager: () => void;
@@ -53,6 +57,9 @@ export interface DebugBridgeDeps {
   onSetControlMode: (mode: ControlMode) => void;
   onSetSimSpeed: (speed: SimSpeed) => void;
   onSetStage: (stageId: StageId) => void;
+  onSetSoundEnabled: (enabled: boolean) => void;
+  onSetShotPattern: (memberId: MemberId, pattern: ShotPatternId) => boolean;
+  onSetQuickDockOpen: (open: boolean) => void;
   onOpenManager: (tab?: ManagerTab) => void;
   onCloseManager: () => void;
   onRunBenchmark: (matches?: number) => BenchmarkReport;
@@ -100,6 +107,14 @@ export function attachDebugBridge(deps: DebugBridgeDeps): GameDebugBridge {
     },
     setStage: (stageId: StageId) => {
       deps.onSetStage(stageId);
+    },
+    setSoundEnabled: (enabled: boolean) => {
+      deps.onSetSoundEnabled(enabled);
+    },
+    setShotPattern: (memberId: MemberId, pattern: ShotPatternId) =>
+      deps.onSetShotPattern(memberId, pattern),
+    setQuickDockOpen: (open: boolean) => {
+      deps.onSetQuickDockOpen(open);
     },
     getCameraMode: () => deps.renderer.getActiveCameraMode(),
     openManager: (tab?: ManagerTab) => {

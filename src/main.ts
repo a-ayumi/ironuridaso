@@ -1,20 +1,25 @@
 import './styles/main.css';
+import { SoundEngine } from './audio/soundEngine';
 import {
   BATTLE_CONFIG,
   type ControlMode,
   type QualityLevel,
   SAVE_KEY,
+  type ShotPatternId,
   type SimSpeed,
+  STAGE_IDS,
   STAGE_PRESETS,
   type StageId,
   WORLD_CONFIG,
 } from './config/constants';
+import type { MemberId } from './core/progression';
 import { GameWorld } from './core/world';
 import { attachDebugBridge } from './debug/debugBridge';
 import { DioramaRenderer } from './render/dioramaRenderer';
 import { HudController } from './ui/hud';
 import { InputController } from './ui/inputController';
 import { ManagerPanel, type ManagerTab } from './ui/managerPanel';
+import { QuickTuneDock } from './ui/quickTuneDock';
 
 interface BootOptions {
   seed: number;
@@ -41,7 +46,10 @@ function parseBootOptions(search: string): BootOptions {
   const modeParam = params.get('mode');
   const mode: ControlMode = modeParam === 'spectate' ? 'spectate' : 'manual';
   const stageParam = params.get('stage');
-  const stage: StageId = stageParam === 'small' ? 'small' : 'large';
+  const stage: StageId =
+    stageParam && (STAGE_IDS as readonly string[]).includes(stageParam)
+      ? (stageParam as StageId)
+      : 'large';
   return { seed, quality, autostart, mode, stage };
 }
 
@@ -76,7 +84,26 @@ function bootstrap(): void {
   }
 
   const renderer = new DioramaRenderer(appEl, world);
+  const soundEngine = new SoundEngine();
+  soundEngine.setEnabled(world.soundEnabled);
   let renderEnabled = true;
+  let lastAudioFxId = 0;
+  let quickDockUserOverride: boolean | null = null;
+
+  const isDesktopWide = (): boolean => window.innerWidth >= 900;
+  const resolveDockOpen = (mode: ControlMode): boolean =>
+    quickDockUserOverride !== null
+      ? quickDockUserOverride
+      : isDesktopWide() && mode === 'spectate';
+
+  const flushAudioFxCursor = (): void => {
+    const evs = world.getRecentFxEvents(lastAudioFxId);
+    for (const ev of evs) {
+      if (ev.id > lastAudioFxId) {
+        lastAudioFxId = ev.id;
+      }
+    }
+  };
 
   const hasSavedInitial = readRawSave() !== null;
 
@@ -112,6 +139,9 @@ function bootstrap(): void {
     }
     currentSeed = world.getMetrics().seed;
     renderer.setQuality(world.quality);
+    soundEngine.setEnabled(world.soundEnabled);
+    lastAudioFxId = 0;
+    flushAudioFxCursor();
     syncVisuals();
     const idle = world.getPendingIdleCredits(Date.now());
     if (idle.credits > 0) {
@@ -132,6 +162,13 @@ function bootstrap(): void {
 
   const applyControlMode = (mode: ControlMode): void => {
     world.setControlMode(mode);
+    quickDockUserOverride = null;
+    syncVisuals();
+  };
+
+  const applySoundEnabled = (enabled: boolean): void => {
+    world.setSoundEnabled(enabled);
+    soundEngine.setEnabled(enabled);
     syncVisuals();
   };
 
@@ -142,6 +179,7 @@ function bootstrap(): void {
 
   const applyStage = (stageId: StageId, autoStart: boolean): void => {
     world.setStage(stageId);
+    lastAudioFxId = 0;
     if (autoStart) {
       world.start();
     }
@@ -151,6 +189,7 @@ function bootstrap(): void {
   const startRematch = (): void => {
     currentSeed = (currentSeed + 1) >>> 0;
     world.resetMatch(currentSeed, world.getStageId());
+    lastAudioFxId = 0;
     world.start();
     syncVisuals();
     hud.showToast(`新しい試合を開始しました (seed: ${currentSeed})`);
@@ -201,8 +240,9 @@ function bootstrap(): void {
         applyStage(stageId, false);
       },
       onToggleStage: () => {
-        const nextStage: StageId =
-          world.getStageId() === 'small' ? 'large' : 'small';
+        const currentIdx = STAGE_IDS.indexOf(world.getStageId());
+        const nextStage =
+          STAGE_IDS[(currentIdx + 1) % STAGE_IDS.length] ?? 'large';
         const wasTitle = world.sceneGraph.getState() === 'title';
         applyStage(nextStage, !wasTitle);
         hud.showToast(
@@ -227,6 +267,19 @@ function bootstrap(): void {
       },
       onToggleQuality: () => {
         applyQuality(world.quality === 'high' ? 'low' : 'high');
+      },
+      onToggleSound: () => {
+        soundEngine.unlock();
+        const nextSound = !world.soundEnabled;
+        applySoundEnabled(nextSound);
+        hud.showToast(
+          nextSound ? '効果音を ON にしました' : '効果音を OFF にしました',
+        );
+      },
+      onToggleQuickDock: () => {
+        const currentOpen = resolveDockOpen(world.getMetrics().controlMode);
+        quickDockUserOverride = !currentOpen;
+        syncVisuals();
       },
       onTogglePause: () => {
         const state = world.sceneGraph.getState();
@@ -258,6 +311,8 @@ function bootstrap(): void {
     onStartLeagueMatch: (mode) => {
       currentSeed = (currentSeed + 17) >>> 0;
       world.startLeagueMatch(mode, currentSeed);
+      lastAudioFxId = 0;
+      quickDockUserOverride = null;
       syncVisuals();
       hud.showToast(
         `${world.getMetrics().leagueName} のリーグ戦を開始しました`,
@@ -281,6 +336,11 @@ function bootstrap(): void {
     },
     onUpgradeGear: (memberId, slot) => {
       const ok = world.upgradeGear(memberId, slot);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onSelectShotPattern: (memberId, pattern) => {
+      const ok = world.setShotPattern(memberId, pattern);
       if (ok) syncVisuals();
       return ok;
     },
@@ -342,6 +402,52 @@ function bootstrap(): void {
     },
   });
 
+  const quickDock = new QuickTuneDock(hud.getDockContainer(), {
+    getCareer: () => world.getCareer(),
+    onAdjustStat: (memberId, key, delta) => {
+      const ok = world.adjustStat(memberId, key, delta);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onResetStats: (memberId) => {
+      const ok = world.resetStats(memberId);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onAdjustIntel: (memberId, key, delta) => {
+      const ok = world.adjustIntel(memberId, key, delta);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onResetIntel: (memberId) => {
+      const ok = world.resetIntel(memberId);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onApplyPreset: (memberId, preset) => {
+      const ok = world.applyPreset(memberId, preset);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onSelectShotPattern: (memberId, pattern) => {
+      const ok = world.setShotPattern(memberId, pattern);
+      if (ok) {
+        hud.showToast(
+          `${memberId.toUpperCase()} の弾種を変更し即時反映しました`,
+        );
+        syncVisuals();
+      }
+      return ok;
+    },
+    onOpenManager: (tab) => {
+      openManager(tab);
+    },
+    onToggleOpen: (open) => {
+      quickDockUserOverride = open;
+      syncVisuals();
+    },
+  });
+
   const syncVisuals = (): void => {
     const metrics = world.getMetrics();
     const allowTouch =
@@ -349,6 +455,12 @@ function bootstrap(): void {
       metrics.sceneState === 'playing' &&
       metrics.controlMode === 'manual';
     input.setTouchVisible(allowTouch);
+    const dockOpen = resolveDockOpen(metrics.controlMode);
+    const dockSceneVisible =
+      metrics.sceneState === 'playing' && !managerPanel.isOpen();
+    quickDock.setState(dockOpen, dockSceneVisible);
+    hud.setQuickDockOpen(dockOpen);
+    hud.setSoundEnabled(world.soundEnabled);
     renderer.sync(world);
     hud.update(metrics, world.getCommentary());
     if (managerPanel.isOpen()) {
@@ -362,7 +474,10 @@ function bootstrap(): void {
   attachDebugBridge({
     world,
     renderer,
-    onSyncVisuals: syncVisuals,
+    onSyncVisuals: () => {
+      flushAudioFxCursor();
+      syncVisuals();
+    },
     onSetRenderEnabled: (enabled) => {
       renderEnabled = enabled;
     },
@@ -372,6 +487,18 @@ function bootstrap(): void {
     onSetStage: (stageId) => {
       const wasActive = world.sceneGraph.getState() === 'playing';
       applyStage(stageId, wasActive);
+    },
+    onSetSoundEnabled: (enabled) => {
+      applySoundEnabled(enabled);
+    },
+    onSetShotPattern: (memberId: MemberId, pattern: ShotPatternId) => {
+      const ok = world.setShotPattern(memberId, pattern);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onSetQuickDockOpen: (open: boolean) => {
+      quickDockUserOverride = open;
+      syncVisuals();
     },
     onOpenManager: openManager,
     onCloseManager: closeManager,
@@ -400,6 +527,7 @@ function bootstrap(): void {
   let lastInputAt = performance.now();
   const markActive = () => {
     lastInputAt = performance.now();
+    soundEngine.unlock();
   };
   window.addEventListener('pointerdown', markActive, { passive: true });
   window.addEventListener('pointermove', markActive, { passive: true });
@@ -456,10 +584,29 @@ function bootstrap(): void {
     }
 
     world.update(clampedDt);
+
+    const fxEvents = world.getRecentFxEvents(lastAudioFxId);
+    for (const ev of fxEvents) {
+      if (ev.id > lastAudioFxId) {
+        lastAudioFxId = ev.id;
+      }
+    }
+    if (
+      fxEvents.length > 0 &&
+      soundEngine.isEnabled() &&
+      beforeMetrics.sceneState === 'playing'
+    ) {
+      soundEngine.playEvents(fxEvents);
+    }
+
     const metrics = world.getMetrics();
     input.setTouchVisible(
       metrics.sceneState === 'playing' && metrics.controlMode === 'manual',
     );
+    const dockOpen = resolveDockOpen(metrics.controlMode);
+    const dockSceneVisible = metrics.sceneState === 'playing';
+    quickDock.setState(dockOpen, dockSceneVisible);
+    hud.setQuickDockOpen(dockOpen);
     renderer.sync(world);
     hud.update(metrics, world.getCommentary());
     if (renderEnabled) {

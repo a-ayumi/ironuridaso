@@ -53,10 +53,31 @@ async function main() {
         cam: 'overview',
       },
       {
-        stage: 'small',
+        stage: 'bridge',
         mode: 'spectate',
         quality: 'high',
         speed: 1,
+        cam: 'overview',
+      },
+      {
+        stage: 'islands',
+        mode: 'manual',
+        quality: 'high',
+        speed: 1,
+        cam: 'tps',
+      },
+      {
+        stage: 'maze',
+        mode: 'manual',
+        quality: 'high',
+        speed: 1,
+        cam: 'tps',
+      },
+      {
+        stage: 'maze',
+        mode: 'spectate',
+        quality: 'low',
+        speed: 2,
         cam: 'overview',
       },
     ];
@@ -68,6 +89,10 @@ async function main() {
         g.setControlMode(mode);
         g.setQuality(quality);
         g.setSimSpeed(speed);
+        g.setSoundEnabled(true);
+        g.setShotPattern('w1', 'spread');
+        g.setShotPattern('w2', 'lob');
+        g.setQuickDockOpen(mode === 'spectate');
         g.start();
         g.step(1 / 30);
         return {

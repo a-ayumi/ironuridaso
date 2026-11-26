@@ -33,6 +33,8 @@ flowchart LR
   m_src_ui_hud_ts["src/ui/hud.ts"]
   m_src_ui_inputController_ts["src/ui/inputController.ts"]
   m_src_ui_managerPanel_ts["src/ui/managerPanel.ts"]
+  m_src_ui_quickTuneDock_ts["src/ui/quickTuneDock.ts"]
+  m_src_ui_radarChart_ts["src/ui/radarChart.ts"]
   m_tests_sim_test_ts["tests/sim.test.ts"]
   m_src_audio_soundEngine_ts --> m_src_config_constants_ts
   m_src_audio_soundEngine_ts --> m_src_core_world_ts
@@ -60,13 +62,16 @@ flowchart LR
   m_src_debug_debugBridge_ts --> m_src_core_world_ts
   m_src_debug_debugBridge_ts --> m_src_render_dioramaRenderer_ts
   m_src_debug_debugBridge_ts --> m_src_ui_managerPanel_ts
+  m_src_main_ts --> m_src_audio_soundEngine_ts
   m_src_main_ts --> m_src_config_constants_ts
+  m_src_main_ts --> m_src_core_progression_ts
   m_src_main_ts --> m_src_core_world_ts
   m_src_main_ts --> m_src_debug_debugBridge_ts
   m_src_main_ts --> m_src_render_dioramaRenderer_ts
   m_src_main_ts --> m_src_ui_hud_ts
   m_src_main_ts --> m_src_ui_inputController_ts
   m_src_main_ts --> m_src_ui_managerPanel_ts
+  m_src_main_ts --> m_src_ui_quickTuneDock_ts
   m_src_render_dioramaRenderer_ts --> m_src_config_constants_ts
   m_src_render_dioramaRenderer_ts --> m_src_core_arenaMap_ts
   m_src_render_dioramaRenderer_ts --> m_src_core_world_ts
@@ -76,6 +81,11 @@ flowchart LR
   m_src_ui_managerPanel_ts --> m_src_config_constants_ts
   m_src_ui_managerPanel_ts --> m_src_core_progression_ts
   m_src_ui_managerPanel_ts --> m_src_core_world_ts
+  m_src_ui_managerPanel_ts --> m_src_ui_radarChart_ts
+  m_src_ui_quickTuneDock_ts --> m_src_config_constants_ts
+  m_src_ui_quickTuneDock_ts --> m_src_core_progression_ts
+  m_src_ui_quickTuneDock_ts --> m_src_ui_managerPanel_ts
+  m_src_ui_quickTuneDock_ts --> m_src_ui_radarChart_ts
   m_tests_sim_test_ts --> m_src_config_constants_ts
   m_tests_sim_test_ts --> m_src_core_arenaMap_ts
   m_tests_sim_test_ts --> m_src_core_navGraph_ts

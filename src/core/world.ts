@@ -243,8 +243,8 @@ interface InternalUnit {
   readonly name: string;
   readonly team: TeamId;
   readonly isPlayerSlot: boolean;
-  readonly profile: AgentProfile;
-  readonly effective: EffectiveUnitParams;
+  profile: AgentProfile;
+  effective: EffectiveUnitParams;
   readonly spawnPoint: GridPoint;
   x: number;
   z: number;
@@ -500,31 +500,59 @@ export class GameWorld {
 
   applyCareerMutation(fn: (career: CareerState) => void): CareerState {
     fn(this.career);
+    this.syncActiveWhiteUnitsFromCareer();
     return this.getCareer();
   }
 
+  private syncActiveWhiteUnitsFromCareer(): void {
+    if (this.customRoster && this.customRoster.length === 4) {
+      return;
+    }
+    const whites = buildTeamProfilesFromCareer(this.career);
+    for (const profile of whites) {
+      const unit = this.units.find((u) => u.id === profile.id);
+      if (!unit) continue;
+      unit.profile = profile;
+      unit.effective = computeEffectiveParams(profile);
+      unit.burstRemaining = 0;
+      unit.burstTimer = 0;
+    }
+  }
+
   setShotPattern(memberId: MemberId, pattern: ShotPatternId): boolean {
-    return setMemberShotPattern(this.career, memberId, pattern);
+    const ok = setMemberShotPattern(this.career, memberId, pattern);
+    if (ok) this.syncActiveWhiteUnitsFromCareer();
+    return ok;
   }
 
   adjustStat(memberId: MemberId, key: StatKey, delta: number): boolean {
-    return adjustMemberStat(this.career, memberId, key, delta);
+    const ok = adjustMemberStat(this.career, memberId, key, delta);
+    if (ok) this.syncActiveWhiteUnitsFromCareer();
+    return ok;
   }
 
   resetStats(memberId: MemberId): boolean {
-    return resetMemberStats(this.career, memberId);
+    const ok = resetMemberStats(this.career, memberId);
+    if (ok) this.syncActiveWhiteUnitsFromCareer();
+    return ok;
   }
 
   adjustIntel(memberId: MemberId, key: IntelKey, delta: number): boolean {
-    return adjustMemberIntel(this.career, memberId, key, delta);
+    const ok = adjustMemberIntel(this.career, memberId, key, delta);
+    if (ok) this.syncActiveWhiteUnitsFromCareer();
+    return ok;
   }
 
   resetIntel(memberId: MemberId): boolean {
-    return resetMemberIntel(this.career, memberId);
+    const ok = resetMemberIntel(this.career, memberId);
+    if (ok) this.syncActiveWhiteUnitsFromCareer();
+    return ok;
   }
 
   applyPreset(memberId: MemberId, preset: IntelPresetId): boolean {
-    return applyIntelPreset(this.career, memberId, preset);
+    const ok = applyIntelPreset(this.career, memberId, preset);
+    if (ok) this.syncActiveWhiteUnitsFromCareer();
+    return ok;
   }
 
   buyStatCap(memberId: MemberId): boolean {
@@ -540,7 +568,9 @@ export class GameWorld {
   }
 
   upgradeGear(memberId: MemberId, slot: GearSlot): boolean {
-    return upgradeGear(this.career, memberId, slot);
+    const ok = upgradeGear(this.career, memberId, slot);
+    if (ok) this.syncActiveWhiteUnitsFromCareer();
+    return ok;
   }
 
   updatePrompt(
@@ -548,7 +578,9 @@ export class GameWorld {
     slotIndex: number,
     patch: Partial<PromptRule>,
   ): boolean {
-    return setPromptRule(this.career, memberId, slotIndex, patch);
+    const ok = setPromptRule(this.career, memberId, slotIndex, patch);
+    if (ok) this.syncActiveWhiteUnitsFromCareer();
+    return ok;
   }
 
   getPendingIdleCredits(nowMs: number = Date.now()): {

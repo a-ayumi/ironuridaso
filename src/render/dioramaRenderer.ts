@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import {
   PALETTE,
   type QualityLevel,
+  type ShotPatternId,
   type TeamId,
   WORLD_CONFIG,
 } from '../config/constants';
 import { type ArenaMap, getArenaCell } from '../core/arenaMap';
-import type { GameWorld, UnitSnapshot } from '../core/world';
+import type { FxEvent, GameWorld, UnitSnapshot } from '../core/world';
 
 export type CameraMode = 'tps' | 'overview';
 
@@ -51,10 +52,29 @@ interface UnitVisual {
   lastZ: number;
 }
 
+interface Particle {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+  baseScale: number;
+  rotSpeedX: number;
+  rotSpeedY: number;
+}
+
+interface Ripple {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+  targetRadius: number;
+}
+
 /**
- * Three.js による白黒MOC（豆腐プロトタイプ風）デュアルカメラ対応ジオラマレンダラー。
+ * Three.js による白黒MOC（豆腐プロトタイプ風）マルチステージ＆デュアルカメラ対応ジオラマレンダラー。
  * 手動参戦時は 3D 背後 TPS カメラ、AI 観戦時は全体俯瞰平行投影カメラへ自動切替し、
- * 16x16 / 24x24 の 2 ステージを動的に再構築して同期描画する。
+ * 全5ステージ（16x16 / 18x18 / 20x20 / 24x24 / 迷路レース）と 3D バトル演出・ゴールビーコンを同期描画する。
  */
 export class DioramaRenderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -67,6 +87,8 @@ export class DioramaRenderer {
   private readonly projectileGroup = new THREE.Group();
   private readonly unitGroup = new THREE.Group();
   private readonly aimReticleGroup = new THREE.Group();
+  private readonly goalBeaconGroup = new THREE.Group();
+  private readonly fxGroup = new THREE.Group();
   private readonly sunLight: THREE.DirectionalLight;
 
   private readonly sharedGeometries: THREE.BufferGeometry[] = [];
@@ -88,6 +110,18 @@ export class DioramaRenderer {
   private readonly matRingLight: THREE.MeshBasicMaterial;
   private readonly teamMaterials: Record<TeamId, TeamMaterialSet>;
 
+  // 迷路ゴール用マテリアル
+  private readonly matGoalPillar: THREE.MeshStandardMaterial;
+  private readonly matGoalBeacon: THREE.MeshStandardMaterial;
+  private goalPillarMesh: THREE.Mesh | null = null;
+  private goalBeaconMesh: THREE.Mesh | null = null;
+  private goalFlashTimer = 0;
+
+  // 演出パーティクル＆波紋用マテリアル
+  private readonly matDebrisWhite: THREE.MeshStandardMaterial;
+  private readonly matDebrisBlack: THREE.MeshStandardMaterial;
+  private readonly matRipple: THREE.MeshBasicMaterial;
+
   private readonly unitBodyGeom: THREE.BoxGeometry;
   private readonly unitTrimGeom: THREE.BoxGeometry;
   private readonly unitNoseGeom: THREE.BoxGeometry;
@@ -99,7 +133,15 @@ export class DioramaRenderer {
   private readonly aimInnerGeom: THREE.RingGeometry;
   private readonly aimOuterGeom: THREE.RingGeometry;
   private readonly aimCenterGeom: THREE.CircleGeometry;
-  private readonly projectileGeom: THREE.SphereGeometry;
+
+  // 弾種別ジオメトリ
+  private readonly projectileSphereGeom: THREE.SphereGeometry;
+  private readonly projectileSniperGeom: THREE.BoxGeometry;
+  private readonly projectileLobGeom: THREE.SphereGeometry;
+
+  // 演出用ジオメトリ
+  private readonly debrisGeom: THREE.BoxGeometry;
+  private readonly rippleGeom: THREE.RingGeometry;
 
   private tileMeshes: THREE.Mesh[] = [];
   private builtWidth = 0;
@@ -109,7 +151,18 @@ export class DioramaRenderer {
 
   private readonly unitVisuals = new Map<string, UnitVisual>();
   private readonly activeProjectiles = new Map<number, THREE.Mesh>();
+  private readonly prevProjectilePos = new Map<
+    number,
+    { x: number; z: number }
+  >();
   private readonly projectilePool: THREE.Mesh[] = [];
+
+  // 演出オブジェクト管理（GC 負荷抑制）
+  private readonly activeParticles: Particle[] = [];
+  private readonly particlePool: THREE.Mesh[] = [];
+  private readonly activeRipples: Ripple[] = [];
+  private readonly ripplePool: THREE.Mesh[] = [];
+  private lastFxId = 0;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
@@ -237,7 +290,7 @@ export class DioramaRenderer {
       new THREE.MeshStandardMaterial({
         color: PALETTE.teamWhiteUnit,
         emissive: PALETTE.teamWhiteAccent,
-        emissiveIntensity: 0.28,
+        emissiveIntensity: 0.32,
         roughness: 0.35,
         metalness: 0.05,
       }),
@@ -246,7 +299,7 @@ export class DioramaRenderer {
       new THREE.MeshStandardMaterial({
         color: PALETTE.teamBlackUnit,
         emissive: PALETTE.teamBlackAccent,
-        emissiveIntensity: 0.14,
+        emissiveIntensity: 0.16,
         roughness: 0.3,
         metalness: 0.15,
       }),
@@ -264,6 +317,50 @@ export class DioramaRenderer {
         color: PALETTE.teamWhiteUnit,
         transparent: true,
         opacity: 0.92,
+        depthWrite: false,
+      }),
+    );
+
+    // 迷路ゴールビーコン用マテリアル
+    this.matGoalPillar = this.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: PALETTE.teamWhiteUnit,
+        emissive: PALETTE.teamWhiteUnit,
+        emissiveIntensity: 0.35,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+        roughness: 0.3,
+      }),
+    );
+    this.matGoalBeacon = this.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: PALETTE.teamWhiteUnit,
+        emissive: PALETTE.teamWhiteAccent,
+        emissiveIntensity: 0.75,
+        roughness: 0.25,
+        metalness: 0.15,
+      }),
+    );
+
+    // 演出用マテリアル
+    this.matDebrisWhite = this.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: PALETTE.teamWhiteUnit,
+        roughness: 0.5,
+      }),
+    );
+    this.matDebrisBlack = this.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: PALETTE.teamBlackUnit,
+        roughness: 0.6,
+      }),
+    );
+    this.matRipple = this.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        color: PALETTE.teamWhiteUnit,
+        transparent: true,
+        opacity: 0.8,
         depthWrite: false,
       }),
     );
@@ -307,17 +404,35 @@ export class DioramaRenderer {
     this.aimCenterGeom = this.trackSharedGeometry(
       new THREE.CircleGeometry(0.06, 12),
     );
-    this.projectileGeom = this.trackSharedGeometry(
-      new THREE.SphereGeometry(0.17, 10, 8),
+
+    // 弾丸形状
+    this.projectileSphereGeom = this.trackSharedGeometry(
+      new THREE.SphereGeometry(0.16, 10, 8),
+    );
+    this.projectileSniperGeom = this.trackSharedGeometry(
+      new THREE.BoxGeometry(0.14, 0.14, 0.58),
+    );
+    this.projectileLobGeom = this.trackSharedGeometry(
+      new THREE.SphereGeometry(0.26, 12, 10),
+    );
+
+    // 演出ジオメトリ
+    this.debrisGeom = this.trackSharedGeometry(
+      new THREE.BoxGeometry(0.1, 0.1, 0.1),
+    );
+    this.rippleGeom = this.trackSharedGeometry(
+      new THREE.RingGeometry(0.15, 0.22, 24),
     );
 
     this.buildAimReticle();
 
     this.worldRoot.add(
       this.terrainGroup,
+      this.goalBeaconGroup,
       this.aimReticleGroup,
       this.projectileGroup,
       this.unitGroup,
+      this.fxGroup,
     );
     this.scene.add(this.worldRoot);
 
@@ -479,8 +594,64 @@ export class DioramaRenderer {
       this.tileMeshes.push(tile);
     }
 
+    this.rebuildGoalBeacon(arena);
     this.updateStageLightingAndOverview();
     this.updateCameraProjections();
+  }
+
+  private rebuildGoalBeacon(arena: ArenaMap): void {
+    this.goalBeaconGroup.clear();
+    this.goalPillarMesh = null;
+    this.goalBeaconMesh = null;
+
+    if (!arena.goalPoint) {
+      this.goalBeaconGroup.visible = false;
+      return;
+    }
+
+    this.goalBeaconGroup.visible = true;
+    const gx = arena.goalPoint.x;
+    const gz = arena.goalPoint.z;
+    const cell = getArenaCell(arena, gx, gz);
+    const groundY = tileTopY(cell ? cell.height : 1);
+
+    this.goalBeaconGroup.position.set(gx, groundY, gz);
+
+    // 地面二重リング
+    const innerRingGeom = this.trackTerrainGeometry(
+      new THREE.RingGeometry(0.55, 0.68, 32),
+    );
+    const outerRingGeom = this.trackTerrainGeometry(
+      new THREE.RingGeometry(0.74, 0.88, 32),
+    );
+    const innerRing = new THREE.Mesh(innerRingGeom, this.matRingDark);
+    innerRing.rotation.x = -Math.PI * 0.5;
+    innerRing.position.y = 0.035;
+    const outerRing = new THREE.Mesh(outerRingGeom, this.matRingLight);
+    outerRing.rotation.x = -Math.PI * 0.5;
+    outerRing.position.y = 0.036;
+
+    // 半透明柱
+    const pillarGeom = this.trackTerrainGeometry(
+      new THREE.CylinderGeometry(0.32, 0.36, 2.8, 18),
+    );
+    this.goalPillarMesh = new THREE.Mesh(pillarGeom, this.matGoalPillar);
+    this.goalPillarMesh.position.y = 1.4;
+
+    // 浮遊ビーコン八面体
+    const beaconGeom = this.trackTerrainGeometry(
+      new THREE.OctahedronGeometry(0.36, 0),
+    );
+    this.goalBeaconMesh = new THREE.Mesh(beaconGeom, this.matGoalBeacon);
+    this.goalBeaconMesh.position.y = 3.1;
+    this.goalBeaconMesh.castShadow = true;
+
+    this.goalBeaconGroup.add(
+      innerRing,
+      outerRing,
+      this.goalPillarMesh,
+      this.goalBeaconMesh,
+    );
   }
 
   private updateStageLightingAndOverview(): void {
@@ -497,7 +668,7 @@ export class DioramaRenderer {
     );
     this.overviewCamera.lookAt(this.centerX, GROUND_RAYCAST_Y, this.centerZ);
 
-    // 太陽光とシャドウカメラ範囲も 16x16 / 24x24 に追従させる
+    // 太陽光とシャドウカメラ範囲も追従
     const shadowExtent = span * 0.88;
     this.sunLight.position.set(
       this.centerX + span * 0.75,
@@ -520,7 +691,6 @@ export class DioramaRenderer {
     const aspect = safeW / safeH;
     const span = Math.max(this.builtWidth, this.builtHeight, 16);
 
-    // 16x16 / 24x24 の箱庭全体が PC(1280x800) とモバイル(390x844) の双方で見切れず中央に収まるよう計算
     const minHalfW = (span + 0.5) * Math.SQRT1_2 * 1.08;
     const minHalfH = minHalfW * 0.745;
     const halfH = Math.max(minHalfH, minHalfW / aspect);
@@ -532,7 +702,6 @@ export class DioramaRenderer {
     this.overviewCamera.bottom = -halfH;
     this.overviewCamera.updateProjectionMatrix();
 
-    // 縦長モバイル画面では水平視野が狭くなりすぎないよう FOV をわずかに広げる
     this.tpsCamera.aspect = aspect;
     this.tpsCamera.fov =
       aspect < 0.85
@@ -606,7 +775,7 @@ export class DioramaRenderer {
     eyeRightMesh.position.set(0.13, 0.5, 0.27);
     bodyGroup.add(eyeLeftMesh, eyeRightMesh);
 
-    // 背面（-Z）のインク残量縦バー（枠＋伸縮バー）
+    // 背面（-Z）のインク残量縦バー
     const inkTrackMesh = new THREE.Mesh(
       this.unitInkTrackGeom,
       mats.inkTrackSolid,
@@ -618,7 +787,7 @@ export class DioramaRenderer {
     inkFillMesh.position.set(0, 0.34, -0.32);
     bodyGroup.add(inkFillMesh);
 
-    // プレイヤー操作枠の足元モノクロ二重リング（白黒どちらの床でも視認可能）
+    // プレイヤー操作枠の足元モノクロ二重リング
     let playerRingGroup: THREE.Group | null = null;
     if (unit.isPlayerSlot) {
       playerRingGroup = new THREE.Group();
@@ -732,7 +901,6 @@ export class DioramaRenderer {
       }
       visual.bodyGroup.rotation.y = unit.yaw;
 
-      // 背面インクバーの伸縮（下端固定で 0..100% を表現）
       const inkRatio =
         unit.maxInk > 0
           ? Math.max(0.02, Math.min(1, unit.ink / unit.maxInk))
@@ -774,13 +942,43 @@ export class DioramaRenderer {
         this.lastAlivePos.y + camHeight,
         this.lastAlivePos.z - fwdZ * backDist,
       );
+
+      // 迷路等の壁めり込み回避: 自機からカメラ目標点までを走査し障害物があれば手前へ寄せる
+      const originY = this.lastAlivePos.y + 0.65;
+      const dx = this.targetCamPos.x - this.lastAlivePos.x;
+      const dy = this.targetCamPos.y - originY;
+      const dz = this.targetCamPos.z - this.lastAlivePos.z;
+      const totalDist = Math.hypot(dx, dy, dz);
+      if (totalDist > 1.8) {
+        const step = 0.25;
+        let safeDist = totalDist;
+        for (let d = 0.75; d <= totalDist; d += step) {
+          const t = d / totalDist;
+          const sx = this.lastAlivePos.x + dx * t;
+          const sy = originY + dy * t;
+          const sz = this.lastAlivePos.z + dz * t;
+          const cell = getArenaCell(arena, Math.round(sx), Math.round(sz));
+          if (cell && !cell.walkable && tileTopY(cell.height) >= sy - 0.12) {
+            safeDist = Math.max(1.6, d - 0.35);
+            break;
+          }
+        }
+        if (safeDist < totalDist) {
+          const scale = safeDist / totalDist;
+          this.targetCamPos.set(
+            this.lastAlivePos.x + dx * scale,
+            originY + dy * scale,
+            this.lastAlivePos.z + dz * scale,
+          );
+        }
+      }
+
       this.targetCamLook.set(
         this.lastAlivePos.x + fwdX * 3.5,
         this.lastAlivePos.y + lookHeight,
         this.lastAlivePos.z + fwdZ * 3.5,
       );
     } else {
-      // リスポーン待機中は直前位置から少し引いて見下ろし、カメラの暴れを防ぐ
       this.targetCamPos.set(
         this.lastAlivePos.x - fwdX * 7.2,
         this.lastAlivePos.y + 5.2,
@@ -811,7 +1009,6 @@ export class DioramaRenderer {
     this.tpsCamera.position.copy(this.tpsCamPos);
     this.tpsCamera.lookAt(this.tpsCamLook);
 
-    // TPS モードかつ生存時のみ自機前方の床面にモノクロ照準リングを表示
     if (isTps && playerUnit.alive) {
       let aimX = playerUnit.x;
       let aimZ = playerUnit.z;
@@ -839,6 +1036,12 @@ export class DioramaRenderer {
     }
   }
 
+  private resolveProjectileGeom(pattern: ShotPatternId): THREE.BufferGeometry {
+    if (pattern === 'sniper') return this.projectileSniperGeom;
+    if (pattern === 'lob') return this.projectileLobGeom;
+    return this.projectileSphereGeom;
+  }
+
   private syncProjectiles(world: GameWorld): void {
     const projectiles = world.getProjectiles();
     const activeIds = new Set<number>();
@@ -848,8 +1051,11 @@ export class DioramaRenderer {
 
     for (const [id, mesh] of this.activeProjectiles.entries()) {
       if (!activeIds.has(id)) {
+        mesh.scale.set(1, 1, 1);
+        mesh.rotation.set(0, 0, 0);
         this.projectileGroup.remove(mesh);
         this.activeProjectiles.delete(id);
+        this.prevProjectilePos.delete(id);
         this.projectilePool.push(mesh);
       }
     }
@@ -858,18 +1064,267 @@ export class DioramaRenderer {
       let mesh = this.activeProjectiles.get(p.id);
       const targetMat =
         p.team === 'white' ? this.matWhiteProj : this.matBlackProj;
+      const geom = this.resolveProjectileGeom(p.pattern);
+
       if (!mesh) {
-        mesh =
-          this.projectilePool.pop() ??
-          new THREE.Mesh(this.projectileGeom, targetMat);
+        mesh = this.projectilePool.pop() ?? new THREE.Mesh(geom, targetMat);
         mesh.castShadow = false;
         this.projectileGroup.add(mesh);
         this.activeProjectiles.set(p.id, mesh);
       }
+
+      if (mesh.geometry !== geom) {
+        mesh.geometry = geom;
+      }
       if (mesh.material !== targetMat) {
         mesh.material = targetMat;
       }
+
+      const prev = this.prevProjectilePos.get(p.id);
+      if (prev && p.pattern === 'sniper') {
+        const dx = p.x - prev.x;
+        const dz = p.z - prev.z;
+        if (dx * dx + dz * dz > 1e-6) {
+          mesh.rotation.y = Math.atan2(dx, dz);
+        }
+      } else {
+        mesh.rotation.y = 0;
+      }
+      this.prevProjectilePos.set(p.id, { x: p.x, z: p.z });
+
       mesh.position.set(p.x, p.y + 0.22, p.z);
+
+      // ショットパターンに応じたスケーリング・姿勢制御
+      if (p.pattern === 'sniper') {
+        mesh.scale.set(1.0, 1.0, 1.0);
+      } else if (p.pattern === 'lob') {
+        const pulse = 1.0 + Math.sin(world.getMetrics().elapsedSec * 16) * 0.08;
+        mesh.scale.set(pulse, pulse, pulse);
+      } else if (p.pattern === 'spread' || p.pattern === 'burst') {
+        mesh.scale.set(0.85, 0.85, 0.85);
+      } else {
+        mesh.scale.set(1.0, 1.0, 1.0);
+      }
+    }
+  }
+
+  private clearActiveFx(): void {
+    for (const p of this.activeParticles) {
+      p.mesh.visible = false;
+      this.particlePool.push(p.mesh);
+    }
+    this.activeParticles.length = 0;
+
+    for (const r of this.activeRipples) {
+      r.mesh.visible = false;
+      this.ripplePool.push(r.mesh);
+    }
+    this.activeRipples.length = 0;
+  }
+
+  private spawnSplashParticles(
+    x: number,
+    y: number,
+    z: number,
+    team: TeamId | undefined,
+  ): void {
+    if (this.activeParticles.length >= 96) return;
+    const isHigh = this.quality === 'high';
+    const count = isHigh ? 5 : 2;
+    const mat = team === 'black' ? this.matDebrisBlack : this.matDebrisWhite;
+
+    for (let i = 0; i < count; i++) {
+      let mesh = this.particlePool.pop();
+      if (!mesh) {
+        mesh = new THREE.Mesh(this.debrisGeom, mat);
+        this.fxGroup.add(mesh);
+      } else {
+        mesh.material = mat;
+        mesh.visible = true;
+      }
+
+      const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const speed = 1.2 + Math.random() * 1.8;
+      const vx = Math.cos(angle) * speed;
+      const vz = Math.sin(angle) * speed;
+      const vy = 2.2 + Math.random() * 2.2;
+      const scale = 0.8 + Math.random() * 0.5;
+
+      mesh.position.set(x, y, z);
+      mesh.scale.set(scale, scale, scale);
+
+      this.activeParticles.push({
+        mesh,
+        vx,
+        vy,
+        vz,
+        life: 0,
+        maxLife: 0.38 + Math.random() * 0.15,
+        baseScale: scale,
+        rotSpeedX: (Math.random() - 0.5) * 18,
+        rotSpeedY: (Math.random() - 0.5) * 18,
+      });
+    }
+  }
+
+  private spawnKoParticles(
+    x: number,
+    y: number,
+    z: number,
+    team: TeamId | undefined,
+  ): void {
+    if (this.activeParticles.length >= 96) return;
+    const isHigh = this.quality === 'high';
+    const count = isHigh ? 11 : 4;
+    const mat = team === 'black' ? this.matDebrisBlack : this.matDebrisWhite;
+
+    for (let i = 0; i < count; i++) {
+      let mesh = this.particlePool.pop();
+      if (!mesh) {
+        mesh = new THREE.Mesh(this.debrisGeom, mat);
+        this.fxGroup.add(mesh);
+      } else {
+        mesh.material = mat;
+        mesh.visible = true;
+      }
+
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI;
+      const speed = 2.5 + Math.random() * 3.5;
+      const vx = Math.sin(phi) * Math.cos(theta) * speed;
+      const vy = Math.cos(phi) * speed * 0.8 + 2.5;
+      const vz = Math.sin(phi) * Math.sin(theta) * speed;
+      const scale = 1.1 + Math.random() * 0.7;
+
+      mesh.position.set(x, y, z);
+      mesh.scale.set(scale, scale, scale);
+
+      this.activeParticles.push({
+        mesh,
+        vx,
+        vy,
+        vz,
+        life: 0,
+        maxLife: 0.6 + Math.random() * 0.25,
+        baseScale: scale,
+        rotSpeedX: (Math.random() - 0.5) * 24,
+        rotSpeedY: (Math.random() - 0.5) * 24,
+      });
+    }
+  }
+
+  private spawnRipple(x: number, y: number, z: number): void {
+    if (this.quality === 'low' && this.activeRipples.length >= 3) {
+      return;
+    }
+
+    let mesh = this.ripplePool.pop();
+    if (!mesh) {
+      mesh = new THREE.Mesh(this.rippleGeom, this.matRipple);
+      mesh.rotation.x = -Math.PI * 0.5;
+      this.fxGroup.add(mesh);
+    } else {
+      mesh.visible = true;
+    }
+
+    mesh.position.set(x, y + 0.038, z);
+    mesh.scale.set(0.6, 0.6, 0.6);
+
+    this.activeRipples.push({
+      mesh,
+      life: 0,
+      maxLife: 0.42,
+      targetRadius: 2.2,
+    });
+  }
+
+  private handleFxEvents(events: readonly FxEvent[]): void {
+    for (const evt of events) {
+      if (evt.id > this.lastFxId) {
+        this.lastFxId = evt.id;
+      }
+
+      if (evt.kind === 'splash') {
+        this.spawnSplashParticles(evt.x, evt.y, evt.z, evt.team);
+      } else if (evt.kind === 'ko') {
+        this.spawnKoParticles(evt.x, evt.y, evt.z, evt.team);
+      } else if (evt.kind === 'swim_ripple') {
+        this.spawnRipple(evt.x, evt.y, evt.z);
+      } else if (evt.kind === 'goal') {
+        this.goalFlashTimer = 1.2;
+        this.spawnRipple(evt.x, evt.y, evt.z);
+        this.spawnKoParticles(evt.x, evt.y + 0.4, evt.z, evt.team);
+      }
+    }
+  }
+
+  private updateParticles(dt: number): void {
+    const gravity = -18;
+    for (let i = this.activeParticles.length - 1; i >= 0; i--) {
+      const p = this.activeParticles[i];
+      if (!p) continue;
+
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        p.mesh.visible = false;
+        this.particlePool.push(p.mesh);
+        this.activeParticles.splice(i, 1);
+        continue;
+      }
+
+      p.vy += gravity * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+
+      p.mesh.rotation.x += p.rotSpeedX * dt;
+      p.mesh.rotation.y += p.rotSpeedY * dt;
+
+      const progress = p.life / p.maxLife;
+      const s = p.baseScale * (1 - progress * 0.7);
+      p.mesh.scale.set(s, s, s);
+    }
+
+    for (let i = this.activeRipples.length - 1; i >= 0; i--) {
+      const r = this.activeRipples[i];
+      if (!r) continue;
+
+      r.life += dt;
+      if (r.life >= r.maxLife) {
+        r.mesh.visible = false;
+        this.ripplePool.push(r.mesh);
+        this.activeRipples.splice(i, 1);
+        continue;
+      }
+
+      const progress = r.life / r.maxLife;
+      const s = 0.6 + progress * (r.targetRadius - 0.6);
+      r.mesh.scale.set(s, s, s);
+    }
+  }
+
+  private updateGoalBeaconAnimation(elapsedSec: number, dt: number): void {
+    if (!this.goalBeaconGroup.visible) return;
+
+    if (this.goalBeaconMesh) {
+      this.goalBeaconMesh.rotation.y = elapsedSec * 2.2;
+      this.goalBeaconMesh.rotation.x = Math.sin(elapsedSec * 1.5) * 0.25;
+      this.goalBeaconMesh.position.y = 3.1 + Math.sin(elapsedSec * 3.2) * 0.14;
+    }
+
+    if (this.goalFlashTimer > 0) {
+      this.goalFlashTimer = Math.max(0, this.goalFlashTimer - dt);
+      const intensity = 0.35 + Math.sin(this.goalFlashTimer * 16) * 0.8;
+      this.matGoalPillar.emissiveIntensity = Math.max(0.35, intensity);
+      if (this.goalPillarMesh) {
+        this.goalPillarMesh.scale.set(1.2, 1.0, 1.2);
+      }
+    } else {
+      this.matGoalPillar.emissiveIntensity =
+        0.35 + Math.sin(elapsedSec * 2.8) * 0.12;
+      if (this.goalPillarMesh) {
+        this.goalPillarMesh.scale.set(1.0, 1.0, 1.0);
+      }
     }
   }
 
@@ -942,6 +1397,10 @@ export class DioramaRenderer {
     const arena = world.getArena();
     const metrics = world.getMetrics();
     const elapsedSec = metrics.elapsedSec;
+    const rawDt = elapsedSec - this.lastSyncElapsedSec;
+    const dt =
+      Number.isFinite(rawDt) && rawDt > 0 ? Math.min(0.1, rawDt) : 1 / 30;
+
     const nextMode: CameraMode =
       world.controlMode === 'manual' ? 'tps' : 'overview';
     const modeChanged = nextMode !== this.activeCameraMode;
@@ -952,6 +1411,11 @@ export class DioramaRenderer {
       arena.width !== this.builtWidth ||
       arena.height !== this.builtHeight;
 
+    if (arenaChanged || elapsedSec < this.lastSyncElapsedSec) {
+      this.clearActiveFx();
+      this.lastFxId = 0;
+    }
+
     if (arenaChanged) {
       this.rebuildTerrainForArena(arena);
       this.lastArenaRef = arena;
@@ -960,6 +1424,7 @@ export class DioramaRenderer {
         this.tpsYaw = this.computeDefaultTpsYaw(arena);
       }
       this.tpsCamInitialized = false;
+      this.prevProjectilePos.clear();
     } else {
       const paintVersion = world.getPaintVersion();
       if (paintVersion !== this.lastPaintVersion) {
@@ -976,6 +1441,19 @@ export class DioramaRenderer {
     const playerUnit = this.syncUnits(units, elapsedSec, arenaChanged);
     this.syncTpsCameraAndAim(arena, playerUnit, elapsedSec, arenaChanged);
     this.syncProjectiles(world);
+
+    // 演出イベント処理（早送り時はIDのみ更新してパーティクル大量スポーンを抑制）
+    const fxEvents = world.getRecentFxEvents(this.lastFxId);
+    if (rawDt > 0.35 || arenaChanged) {
+      for (const evt of fxEvents) {
+        if (evt.id > this.lastFxId) this.lastFxId = evt.id;
+      }
+    } else {
+      this.handleFxEvents(fxEvents);
+    }
+    this.updateParticles(dt);
+    this.updateGoalBeaconAnimation(elapsedSec, dt);
+
     this.lastSyncElapsedSec = elapsedSec;
   }
 
@@ -997,7 +1475,12 @@ export class DioramaRenderer {
     this.materials.length = 0;
 
     this.activeProjectiles.clear();
+    this.prevProjectilePos.clear();
     this.projectilePool.length = 0;
+    this.activeParticles.length = 0;
+    this.particlePool.length = 0;
+    this.activeRipples.length = 0;
+    this.ripplePool.length = 0;
     this.unitVisuals.clear();
     this.tileMeshes = [];
     this.renderer.dispose();

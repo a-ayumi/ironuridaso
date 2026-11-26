@@ -1,6 +1,9 @@
 import {
   type ControlMode,
   PROGRESSION_CONFIG,
+  SHOT_PATTERN_IDS,
+  SHOT_PATTERNS,
+  type ShotPatternId,
   STAGE_PRESETS,
 } from '../config/constants';
 import {
@@ -32,6 +35,7 @@ import {
   type StatKey,
 } from '../core/progression';
 import type { BenchmarkReport, QuickMatchSummary } from '../core/world';
+import { type RadarAxis, RadarChart } from './radarChart';
 
 export type ManagerTab = 'league' | 'roster' | 'prompt';
 
@@ -51,6 +55,7 @@ export interface ManagerPanelCallbacks {
   onResetStats: (memberId: MemberId) => boolean;
   onBuyStatCap: (memberId: MemberId) => boolean;
   onUpgradeGear: (memberId: MemberId, slot: GearSlot) => boolean;
+  onSelectShotPattern: (memberId: MemberId, pattern: ShotPatternId) => boolean;
   onAdjustIntel: (memberId: MemberId, key: IntelKey, delta: number) => boolean;
   onResetIntel: (memberId: MemberId) => boolean;
   onApplyPreset: (memberId: MemberId, preset: IntelPresetId) => boolean;
@@ -72,6 +77,24 @@ const PRESET_ORDER: readonly IntelPresetId[] = [
   'ambush',
   'center',
 ];
+
+const SHORT_STAT_LABELS: Record<StatKey, string> = {
+  paintPower: '塗り',
+  mobility: '機動',
+  inkEfficiency: '効率',
+  combat: '火力',
+};
+
+const SHORT_INTEL_LABELS: Record<IntelKey, string> = {
+  clusterScan: '索敵',
+  highGroundFocus: '高台',
+  flankStealth: '潜伏',
+  inkDiscipline: '節約',
+  aimLead: '偏差',
+  retreatSense: '離脱',
+  teamSpread: '分散',
+  endgameRush: '終盤',
+};
 
 function formatPercent(ratio: number): string {
   return `${(Math.max(0, Math.min(1, ratio)) * 100).toFixed(1)}%`;
@@ -435,7 +458,7 @@ export class ManagerPanel {
 
       const stageEl = document.createElement('span');
       stageEl.className = 'mgr-league-mono';
-      stageEl.textContent = item.stageId === 'small' ? '小 16x16' : '大 24x24';
+      stageEl.textContent = STAGE_PRESETS[item.stageId].shortLabel;
 
       const enemyEl = document.createElement('span');
       enemyEl.textContent = item.enemyTeamName;
@@ -534,7 +557,65 @@ export class ManagerPanel {
       statGrid.append(card);
     }
 
-    statSection.append(statHead, statGrid);
+    statSection.append(statHead);
+
+    const statRadarLayout = document.createElement('div');
+    statRadarLayout.className = 'mgr-radar-layout';
+    const statRadar = new RadarChart({
+      size: 204,
+      onAdjust: (key, delta) => {
+        if (this.callbacks.onAdjustStat(member.id, key as StatKey, delta)) {
+          this.render();
+        }
+      },
+    });
+    const statAxes: RadarAxis[] = STAT_KEYS.map((key) => ({
+      key,
+      label: SHORT_STAT_LABELS[key],
+      value: member.stats[key],
+      min: PROGRESSION_CONFIG.minStatLevel,
+      max: PROGRESSION_CONFIG.maxStatLevel,
+    }));
+    statRadar.update(statAxes, remainStat);
+    statRadarLayout.append(statRadar.element, statGrid);
+    statSection.append(statRadarLayout);
+
+    // 玉の出かた（5種ショットパターン、いつでも無料切替）
+    const shotSection = document.createElement('section');
+    shotSection.className = 'mgr-section';
+    const shotHead = document.createElement('div');
+    shotHead.className = 'mgr-section-head';
+    const shotTitle = document.createElement('h3');
+    shotTitle.className = 'mgr-section-title';
+    shotTitle.textContent = '玉の出かた（ショットカスタム・無料切替）';
+    shotHead.append(shotTitle);
+
+    const shotGrid = document.createElement('div');
+    shotGrid.className = 'mgr-shot-grid';
+    for (const patternId of SHOT_PATTERN_IDS) {
+      const cfg = SHOT_PATTERNS[patternId];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className =
+        member.shotPattern === patternId
+          ? 'mgr-shot-btn mgr-shot-btn-active'
+          : 'mgr-shot-btn';
+      btn.textContent = cfg.label;
+      btn.addEventListener('click', () => {
+        if (this.callbacks.onSelectShotPattern(member.id, patternId)) {
+          this.callbacks.onNotify(
+            `${member.name} の玉の出かたを「${cfg.label}」に変更しました`,
+          );
+          this.render();
+        }
+      });
+      shotGrid.append(btn);
+    }
+
+    const shotDesc = document.createElement('p');
+    shotDesc.className = 'mgr-shot-desc';
+    shotDesc.textContent = `現在選択中: ${SHOT_PATTERNS[member.shotPattern].label} — ${SHOT_PATTERNS[member.shotPattern].desc}`;
+    shotSection.append(shotHead, shotGrid, shotDesc);
 
     // ギア 4 部位セクション
     const gearSection = document.createElement('section');
@@ -600,7 +681,7 @@ export class ManagerPanel {
     }
 
     gearSection.append(gearHead, gearGrid);
-    this.bodyEl.append(statSection, gearSection);
+    this.bodyEl.append(statSection, shotSection, gearSection);
   }
 
   private renderPromptTab(career: CareerState): void {
@@ -698,7 +779,27 @@ export class ManagerPanel {
       intelGrid.append(card);
     }
 
-    intelSection.append(intelHead, presetRow, intelGrid);
+    const intelRadarLayout = document.createElement('div');
+    intelRadarLayout.className = 'mgr-radar-layout';
+    const intelRadar = new RadarChart({
+      size: 204,
+      onAdjust: (key, delta) => {
+        if (this.callbacks.onAdjustIntel(member.id, key as IntelKey, delta)) {
+          this.render();
+        }
+      },
+    });
+    const intelAxes: RadarAxis[] = INTEL_KEYS.map((key) => ({
+      key,
+      label: SHORT_INTEL_LABELS[key],
+      value: member.intel[key],
+      min: PROGRESSION_CONFIG.minIntelLevel,
+      max: PROGRESSION_CONFIG.maxIntelLevel,
+    }));
+    intelRadar.update(intelAxes, remainIq);
+    intelRadarLayout.append(intelRadar.element, intelGrid);
+
+    intelSection.append(intelHead, presetRow, intelRadarLayout);
 
     // IF-THEN 作戦プロンプト（1〜3 枠）
     const promptSection = document.createElement('section');

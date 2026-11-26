@@ -7,9 +7,11 @@ const {
 } = require('./lib/server.cjs');
 
 const CHECK_CASES = [
-  { stage: 'small', seed: 42, durationSec: 60, grid: 16 },
-  { stage: 'large', seed: 42, durationSec: 90, grid: 24 },
-  { stage: 'large', seed: 77, durationSec: 90, grid: 24 },
+  { stage: 'small', seed: 42, durationSec: 60, grid: 16, mode: 'turf' },
+  { stage: 'bridge', seed: 42, durationSec: 75, grid: 18, mode: 'turf' },
+  { stage: 'islands', seed: 42, durationSec: 75, grid: 20, mode: 'turf' },
+  { stage: 'large', seed: 42, durationSec: 90, grid: 24, mode: 'turf' },
+  { stage: 'maze', seed: 42, durationSec: 90, grid: 20, mode: 'maze' },
 ];
 
 async function main() {
@@ -80,15 +82,27 @@ async function main() {
       if (metrics.matchResult === null) {
         failures.push(`${tag} matchResult が null です`);
       }
-      if (metrics.whiteRatio <= 0.15) {
-        failures.push(
-          `${tag} whiteRatio が 0.15 以下です: ${metrics.whiteRatio}`,
-        );
-      }
-      if (metrics.blackRatio <= 0.15) {
-        failures.push(
-          `${tag} blackRatio が 0.15 以下です: ${metrics.blackRatio}`,
-        );
+      if (item.mode === 'turf') {
+        if (metrics.whiteRatio <= 0.15) {
+          failures.push(
+            `${tag} whiteRatio が 0.15 以下です: ${metrics.whiteRatio}`,
+          );
+        }
+        if (metrics.blackRatio <= 0.15) {
+          failures.push(
+            `${tag} blackRatio が 0.15 以下です: ${metrics.blackRatio}`,
+          );
+        }
+      } else {
+        if (
+          metrics.matchResult &&
+          metrics.matchResult.clearReason !== 'maze_goal' &&
+          metrics.matchResult.clearReason !== 'maze_distance'
+        ) {
+          failures.push(
+            `${tag} 迷路レースの clearReason が不正です: ${metrics.matchResult.clearReason}`,
+          );
+        }
       }
     }
 
@@ -155,7 +169,7 @@ async function main() {
       process.exitCode = 1;
     } else {
       console.log(
-        '[verify:smoke] 成功: small/large フル試合完走・到達率 100%・benchmark(10)・quickMatch(2) キャリア報酬増加を確認',
+        '[verify:smoke] 成功: 全5ステージ(迷路レース含む)完走・到達率 100%・benchmark(10)・quickMatch(2) 確認完了',
       );
     }
   } finally {

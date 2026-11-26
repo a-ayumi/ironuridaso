@@ -627,4 +627,25 @@ describe('GameWorld 陣取りステージの決定論・早送り整合性・バ
       }
     });
   }
+
+  it('試合中にショット・能力・知性を変更すると稼働中ユニットへ即座に反映される', () => {
+    const world = new GameWorld(42, 'low', 'small');
+    world.setControlMode('spectate');
+    world.start();
+    world.fastForward(2);
+
+    const changedShot = world.setShotPattern('w1', 'spread');
+    expect(changedShot).toBe(true);
+    const changedStat = world.adjustStat('w1', 'mobility', 2);
+    expect(changedStat).toBe(true);
+    const changedIntel = world.applyPreset('w2', 'ambush');
+    expect(changedIntel).toBe(true);
+
+    world.fastForward(4);
+    const recentFx = world.getRecentFxEvents(0);
+    const w1Shots = recentFx.filter(
+      (e) => e.kind === 'shot' && e.team === 'white',
+    );
+    expect(w1Shots.some((e) => e.pattern === 'spread')).toBe(true);
+  });
 });

@@ -32,6 +32,9 @@ async function main() {
       // IQ 再配分・プロンプト編集 + 試合途中 20 秒早送り
       g.world.applyPreset('w1', 'ambush');
       g.world.applyPreset('w2', 'center');
+      g.setShotPattern('w1', 'sniper');
+      g.setShotPattern('w2', 'lob');
+      g.setSoundEnabled(false);
       g.world.updatePrompt('w1', 0, {
         when: 'losing_turf',
         action: 'paint_unpainted',
@@ -112,6 +115,17 @@ async function main() {
       JSON.stringify(after.career.members[1].intel)
     ) {
       mismatch.push('W-2 intel 再配分状態が不一致');
+    }
+    if (
+      before.career.members[0].shotPattern !==
+        after.career.members[0].shotPattern ||
+      before.career.members[1].shotPattern !==
+        after.career.members[1].shotPattern
+    ) {
+      mismatch.push('shotPattern 復元状態が不一致');
+    }
+    if (before.rawJson.includes('"version":5') === false) {
+      mismatch.push('SaveSchema version が 5 ではありません');
     }
     if (
       JSON.stringify(before.career.members[0].prompts[0]) !==
@@ -201,7 +215,7 @@ async function main() {
       process.exitCode = 1;
     } else {
       console.log(
-        `[verify:save] 成功: v4(large) IQ再配分・プロンプト・盤面復元一致 (elapsed=${after.state.elapsedSec}s, white=${after.state.whiteCount}, black=${after.state.blackCount}) および上限超過・旧v3・破損JSON拒否を確認`,
+        `[verify:save] 成功: v5(large) IQ/ショット再配分・プロンプト・盤面復元一致 (elapsed=${after.state.elapsedSec}s, white=${after.state.whiteCount}, black=${after.state.blackCount}) および上限超過・旧v3・破損JSON拒否を確認`,
       );
     }
   } finally {
