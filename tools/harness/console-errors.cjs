@@ -114,7 +114,15 @@ async function main() {
       }
     }
 
-    // 試合中 60fps ループ進行下での実クリック検証（DOM再構築でタップが潰れないこと）
+    // 試合中 60fps ループ進行下での実クリック検証（十分な時間のある large 1x で実施し、途中決着を防ぐ）
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.setStage('large');
+      g.setControlMode('spectate');
+      g.setSimSpeed(1);
+      g.setQuickDockOpen(true);
+      g.start();
+    });
     await page.waitForTimeout(200);
     const beforePaint = await page.evaluate(
       () => window.__game.career().members[0].params.paint,

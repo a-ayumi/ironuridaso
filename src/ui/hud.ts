@@ -70,6 +70,11 @@ export class HudController {
 
   private readonly feedListEl: HTMLUListElement;
   private lastFeedSignature = '';
+  private lastTimerText = '';
+  private lastWhiteText = '';
+  private lastBlackText = '';
+  private lastInkText = '';
+  private lastCareerStripText = '';
 
   private readonly toastEl: HTMLElement;
   private toastTimer: number | null = null;
@@ -233,7 +238,7 @@ export class HudController {
 
     const titleHeading = document.createElement('h1');
     titleHeading.className = 'hud-card-title';
-    titleHeading.textContent = 'ironuridaso';
+    titleHeading.textContent = 'ぬりだそ';
 
     this.titleCareerStripEl = document.createElement('div');
     this.titleCareerStripEl.className = 'hud-career-strip';
@@ -446,7 +451,15 @@ export class HudController {
     commentary: readonly CommentaryEvent[],
     goalRelAngleRad?: number | null,
   ): void {
-    this.timerVal.textContent = `${Math.max(0, metrics.remainingSec).toFixed(1)}s`;
+    const clampedRem = Math.max(0, metrics.remainingSec);
+    const nextTimerText =
+      clampedRem >= 10
+        ? `${Math.ceil(clampedRem)}s`
+        : `${clampedRem.toFixed(1)}s`;
+    if (nextTimerText !== this.lastTimerText) {
+      this.lastTimerText = nextTimerText;
+      this.timerVal.textContent = nextTimerText;
+    }
     const isUrgent =
       metrics.sceneState === 'playing' &&
       metrics.remainingSec > 0 &&
@@ -456,8 +469,16 @@ export class HudController {
     if (metrics.battleMode === 'maze') {
       const wDist = metrics.goalDistanceWhite;
       const bDist = metrics.goalDistanceBlack;
-      this.whitePctVal.textContent = `${wDist !== null ? wDist.toFixed(1) : '--'}`;
-      this.blackPctVal.textContent = `${bDist !== null ? bDist.toFixed(1) : '--'}`;
+      const nextW = `${wDist !== null ? wDist.toFixed(1) : '--'}`;
+      const nextB = `${bDist !== null ? bDist.toFixed(1) : '--'}`;
+      if (nextW !== this.lastWhiteText) {
+        this.lastWhiteText = nextW;
+        this.whitePctVal.textContent = nextW;
+      }
+      if (nextB !== this.lastBlackText) {
+        this.lastBlackText = nextB;
+        this.blackPctVal.textContent = nextB;
+      }
       const maxSpan = Math.max(metrics.gridWidth * 1.8, 36);
       const wWidth =
         wDist !== null
@@ -472,8 +493,16 @@ export class HudController {
     } else {
       const whitePctNum = Math.max(0, Math.min(100, metrics.whiteRatio * 100));
       const blackPctNum = Math.max(0, Math.min(100, metrics.blackRatio * 100));
-      this.whitePctVal.textContent = `${whitePctNum.toFixed(0)}%`;
-      this.blackPctVal.textContent = `${blackPctNum.toFixed(0)}%`;
+      const nextW = `${whitePctNum.toFixed(0)}%`;
+      const nextB = `${blackPctNum.toFixed(0)}%`;
+      if (nextW !== this.lastWhiteText) {
+        this.lastWhiteText = nextW;
+        this.whitePctVal.textContent = nextW;
+      }
+      if (nextB !== this.lastBlackText) {
+        this.lastBlackText = nextB;
+        this.blackPctVal.textContent = nextB;
+      }
       this.turfWhiteBar.style.width = `${whitePctNum.toFixed(1)}%`;
       this.turfBlackBar.style.width = `${blackPctNum.toFixed(1)}%`;
     }
@@ -484,13 +513,21 @@ export class HudController {
     );
     this.inkFillBar.style.width = `${inkPct}%`;
     this.inkFillBar.classList.toggle('hud-ink-fill-low', inkPct < 25);
-    this.inkTextVal.textContent = `${inkPct}%`;
+    const nextInkText = `${inkPct}%`;
+    if (nextInkText !== this.lastInkText) {
+      this.lastInkText = nextInkText;
+      this.inkTextVal.textContent = nextInkText;
+    }
     this.inkMeterEl.classList.toggle(
       'hud-ink-meter-hidden',
       metrics.controlMode === 'spectate',
     );
 
-    this.titleCareerStripEl.textContent = `${metrics.leagueName} (${metrics.leagueWins}/${metrics.leagueWinsRequired}) | ${metrics.credits} CR`;
+    const nextCareerText = `${metrics.leagueName} (${metrics.leagueWins}/${metrics.leagueWinsRequired}) | ${metrics.credits} CR`;
+    if (nextCareerText !== this.lastCareerStripText) {
+      this.lastCareerStripText = nextCareerText;
+      this.titleCareerStripEl.textContent = nextCareerText;
+    }
     for (const [id, btn] of this.titleStageButtons.entries()) {
       btn.classList.toggle('hud-stage-option-active', metrics.stageId === id);
     }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SoundEngine } from '../src/audio/soundEngine';
 import {
   PROGRESSION_CONFIG,
   SHOT_PATTERN_IDS,
@@ -256,7 +257,7 @@ describe('迷路レース（maze）の AI 完走と早送り完全一致', () =>
   }, 15_000);
 });
 
-describe('一本化六角形パラメータ・CR強化・放置収益・SaveSchema v6', () => {
+describe('一本化六角形パラメータ・CR強化・放置収益・SaveSchema v7', () => {
   it('6パラメータ +/-・リセット・4プリセット・上限拡張・2枠目プロンプト解放・救済資金が動作する', () => {
     const career = createInitialCareer(1_000_000);
     const m = career.members[0];
@@ -323,7 +324,7 @@ describe('一本化六角形パラメータ・CR強化・放置収益・SaveSche
     );
   });
 
-  it('D リーグで 4 勝すると C リーグへ自動昇格し、縛りコントラクトで報酬倍率が掛かる', () => {
+  it('D リーグで 4 勝すると C リーグへ自動昇格し、獲得したCRと勝利数が正しく記録される', () => {
     const world = new GameWorld(42, 'low', 'small');
     world.applyCareerMutation((c) => {
       c.credits = 5000;
@@ -699,5 +700,67 @@ describe('GameWorld 陣取りステージの決定論・早送り整合性・バ
       expect(m.whiteRatio).toBeGreaterThan(0.12);
       expect(m.blackRatio).toBeGreaterThan(0.12);
     }
+  });
+});
+
+describe('SoundEngine 非ブラウザ安全動作とリーグ連戦整合性', () => {
+  it('Node 環境でも SoundEngine の全操作が例外を出さず安全に無音処理される', () => {
+    const sound = new SoundEngine();
+    expect(sound.isEnabled()).toBe(true);
+    expect(() => sound.unlock()).not.toThrow();
+    expect(() => sound.playUiConfirm()).not.toThrow();
+    expect(() => sound.playStepTick(true)).not.toThrow();
+    expect(() => sound.playStepTick(false)).not.toThrow();
+    expect(() => sound.playUpgradeChime()).not.toThrow();
+    expect(() =>
+      sound.playEvents([
+        {
+          id: 1,
+          kind: 'shot',
+          pattern: 'standard',
+          x: 1,
+          y: 0,
+          z: 1,
+          timeSec: 0,
+        },
+      ]),
+    ).not.toThrow();
+    sound.setEnabled(false);
+    expect(sound.isEnabled()).toBe(false);
+    expect(() => sound.playUiConfirm()).not.toThrow();
+  });
+
+  it('リーグ戦決着後に startLeagueMatch で連戦しても league 区分と勝利数・CR が積み上がる', () => {
+    const world = new GameWorld(42, 'low', 'small');
+    world.applyCareerMutation((c) => {
+      for (const m of c.members) {
+        m.pointsCap = 24;
+        m.params = {
+          paint: 5,
+          aim: 4,
+          mobility: 4,
+          ink: 4,
+          tactics: 4,
+          teamwork: 3,
+        };
+      }
+    });
+
+    world.startLeagueMatch('spectate', 101);
+    world.fastForward(STAGE_PRESETS.small.durationSec + 2);
+    const first = world.getMetrics();
+    expect(first.sceneState).toBe('gameover');
+    expect(first.matchKind).toBe('league');
+    expect(world.getCareer().totalMatches).toBe(1);
+
+    const creditsAfterFirst = first.credits;
+    world.startLeagueMatch('spectate', 102);
+    expect(world.getMetrics().matchKind).toBe('league');
+    world.fastForward(STAGE_PRESETS.small.durationSec + 2);
+    const second = world.getMetrics();
+    expect(second.sceneState).toBe('gameover');
+    expect(second.matchKind).toBe('league');
+    expect(world.getCareer().totalMatches).toBe(2);
+    expect(second.credits).toBeGreaterThanOrEqual(creditsAfterFirst);
   });
 });

@@ -134,6 +134,44 @@ export class SoundEngine {
     }
   }
 
+  playStepTick(up: boolean): void {
+    if (!this.enabled) {
+      return;
+    }
+    this.unlock();
+    const ctx = this.ctx;
+    if (!ctx || !this.masterGain || ctx.state !== 'running') {
+      return;
+    }
+    try {
+      this.playTone(ctx, this.masterGain, {
+        type: 'triangle',
+        startFreq: up ? 560 : 440,
+        endFreq: up ? 680 : 360,
+        duration: 0.028,
+        gain: 0.22,
+      });
+    } catch {
+      // 再生例外は無視
+    }
+  }
+
+  playUpgradeChime(): void {
+    if (!this.enabled) {
+      return;
+    }
+    this.unlock();
+    const ctx = this.ctx;
+    if (!ctx || !this.masterGain) {
+      return;
+    }
+    try {
+      this.playArpeggio(ctx, this.masterGain, [523.25, 659.25, 783.99], 0.055);
+    } catch {
+      // 再生例外は無視
+    }
+  }
+
   playEvents(events: readonly FxEvent[]): void {
     if (!this.enabled || events.length === 0) {
       return;

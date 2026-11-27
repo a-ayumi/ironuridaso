@@ -13,6 +13,7 @@ import {
   WORLD_CONFIG,
 } from './config/constants';
 import type { MemberId, ParamKey } from './core/progression';
+import { parseSaveData } from './core/saveSchema';
 import { type ArenaCard, GameWorld } from './core/world';
 import { attachDebugBridge } from './debug/debugBridge';
 import { DioramaRenderer } from './render/dioramaRenderer';
@@ -84,6 +85,31 @@ function bootstrap(): void {
 
   const renderer = new DioramaRenderer(appEl, world);
   const soundEngine = new SoundEngine();
+  if (!opts.autostart) {
+    const initialSave = readRawSave();
+    if (initialSave !== null) {
+      const parsed = parseSaveData(initialSave);
+      if (parsed.ok) {
+        const savedCareer = parsed.data.career;
+        world.applyCareerMutation((c) => {
+          c.credits = savedCareer.credits;
+          c.leagueIndex = savedCareer.leagueIndex;
+          c.leagueWins = savedCareer.leagueWins;
+          c.totalMatches = savedCareer.totalMatches;
+          c.totalWins = savedCareer.totalWins;
+          c.currentWinStreak = savedCareer.currentWinStreak;
+          c.bestWinStreak = savedCareer.bestWinStreak;
+          c.arenaMatches = savedCareer.arenaMatches;
+          c.arenaWins = savedCareer.arenaWins;
+          c.arenaStreak = savedCareer.arenaStreak;
+          c.arenaBestStreak = savedCareer.arenaBestStreak;
+          c.lastSavedAtMs = savedCareer.lastSavedAtMs;
+          c.members = structuredClone(savedCareer.members);
+        });
+        world.setSoundEnabled(parsed.data.soundEnabled ?? true);
+      }
+    }
+  }
   soundEngine.setEnabled(world.soundEnabled);
   let renderEnabled = true;
   let lastAudioFxId = 0;
@@ -115,16 +141,26 @@ function bootstrap(): void {
 
   const hasSavedInitial = readRawSave() !== null;
 
-  const saveToStorage = (): boolean => {
+  const saveToStorage = (silent = false): boolean => {
     try {
       const payload = JSON.stringify(world.toSaveData(Date.now()));
       window.localStorage.setItem(SAVE_KEY, payload);
       hud.setHasSaved(true);
-      hud.showToast('セーブ完了');
+      if (!silent) {
+        hud.showToast('セーブ完了');
+      }
       return true;
     } catch {
-      hud.showToast('保存失敗');
+      if (!silent) {
+        hud.showToast('保存失敗');
+      }
       return false;
+    }
+  };
+
+  const autoSave = (): void => {
+    if (!opts.autostart) {
+      saveToStorage(true);
     }
   };
 
@@ -195,9 +231,17 @@ function bootstrap(): void {
   const startRematch = (): void => {
     soundEngine.unlock();
     currentSeed = (currentSeed + 1) >>> 0;
+    const prev = world.getMetrics();
+    lastAudioFxId = 0;
+    if (prev.matchKind === 'league') {
+      world.startLeagueMatch(prev.controlMode, currentSeed);
+      syncVisuals();
+      soundEngine.playUiConfirm();
+      hud.showToast(`${world.getMetrics().leagueName} 次戦`);
+      return;
+    }
     world.setCustomRoster(null);
     world.resetMatch(currentSeed, world.getStageId());
-    lastAudioFxId = 0;
     world.start();
     syncVisuals();
     soundEngine.playUiConfirm();
@@ -232,6 +276,7 @@ function bootstrap(): void {
     const summary = world.simulateQuickMatches(count);
     quickDock.setQuickMatchSummary(summary);
     syncVisuals();
+    autoSave();
     return summary;
   };
 
@@ -295,6 +340,11 @@ function bootstrap(): void {
           flushAudioFxCursor();
           currentArenaCard = null;
           syncVisuals();
+          const res = world.getMetrics().matchResult;
+          if (res?.betOutcome === 'win') {
+            soundEngine.playUpgradeChime();
+          }
+          autoSave();
         }
       },
     },
@@ -327,11 +377,19 @@ function bootstrap(): void {
     onClaimIdleCredits: () => {
       const res = world.claimIdleCredits(Date.now());
       syncVisuals();
+      if (res.credits > 0) {
+        soundEngine.playUpgradeChime();
+      }
+      autoSave();
       return res;
     },
     onClaimBailout: () => {
       const added = world.claimBailoutCredits();
-      if (added > 0) syncVisuals();
+      if (added > 0) {
+        syncVisuals();
+        soundEngine.playUpgradeChime();
+        autoSave();
+      }
       return added;
     },
     onStartLeagueMatch: (mode) => {
@@ -367,34 +425,56 @@ function bootstrap(): void {
     },
     onAdjustParam: (memberId, key, delta) => {
       const ok = world.adjustParam(memberId, key, delta);
-      if (ok) syncVisuals();
+      if (ok) {
+        syncVisuals();
+        soundEngine.playStepTick(delta > 0);
+        autoSave();
+      }
       return ok;
     },
     onResetParams: (memberId) => {
       const ok = world.resetParams(memberId);
-      if (ok) syncVisuals();
+      if (ok) {
+        syncVisuals();
+        soundEngine.playStepTick(false);
+        autoSave();
+      }
       return ok;
     },
     onSelectShotPattern: (memberId, pattern) => {
       const ok = world.setShotPattern(memberId, pattern);
       if (ok) {
         syncVisuals();
+        soundEngine.playStepTick(true);
+        autoSave();
       }
       return ok;
     },
     onBuyPointsCap: (memberId) => {
       const ok = world.buyPointsCap(memberId);
-      if (ok) syncVisuals();
+      if (ok) {
+        syncVisuals();
+        soundEngine.playUpgradeChime();
+        autoSave();
+      }
       return ok;
     },
     onBuyPromptSlot: (memberId) => {
       const ok = world.buyPromptSlot(memberId);
-      if (ok) syncVisuals();
+      if (ok) {
+        syncVisuals();
+        soundEngine.playUpgradeChime();
+        autoSave();
+      }
       return ok;
     },
     onUpdatePrompt: (memberId, slotIndex, patch) => {
       const ok = world.updatePrompt(memberId, slotIndex, patch);
-      if (ok) syncVisuals();
+      if (ok) {
+        syncVisuals();
+        soundEngine.playStepTick(true);
+        autoSave();
+      }
       return ok;
     },
     onToggleControlMode: toggleControlModeCycle,
@@ -412,6 +492,7 @@ function bootstrap(): void {
         soundEngine.unlock();
         soundEngine.playUiConfirm();
       }
+      autoSave();
       hud.showToast(nextSound ? '音: ON' : '音: OFF');
     },
     onTogglePause: () => {
@@ -423,7 +504,7 @@ function bootstrap(): void {
       }
       syncVisuals();
     },
-    onSave: saveToStorage,
+    onSave: () => saveToStorage(false),
     onRematch: startRematch,
     onToggleOpen: (open) => {
       quickDockUserOverride = open;
@@ -543,7 +624,7 @@ function bootstrap(): void {
     onCloseManager: closeManager,
     onRunBenchmark: runBenchmark,
     onQuickMatch: (count = 1) => runQuickMatch(count),
-    onSave: saveToStorage,
+    onSave: () => saveToStorage(false),
     onLoadSaved: loadFromStorage,
   });
 
@@ -587,6 +668,14 @@ function bootstrap(): void {
     passive: true,
   });
   window.addEventListener('keydown', markUserGesture, { capture: true });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      autoSave();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    autoSave();
+  });
 
   let lastFrameAt = performance.now();
   let lastRenderAt = 0;
@@ -656,6 +745,15 @@ function bootstrap(): void {
     }
 
     const metrics = world.getMetrics();
+    if (
+      beforeMetrics.sceneState === 'playing' &&
+      metrics.sceneState === 'gameover'
+    ) {
+      if (metrics.matchResult?.betOutcome === 'win') {
+        soundEngine.playUpgradeChime();
+      }
+      autoSave();
+    }
     syncDockAndInsets(metrics);
     renderer.sync(world);
     hud.update(metrics, world.getCommentary(), computeGoalRelAngleRad(metrics));

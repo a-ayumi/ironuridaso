@@ -68,6 +68,10 @@
   - `maze`(20x20/90s) seed 42: `elapsed=7.7667s`（白 `26.8%` vs 黒 `15.2%`, winner=`white`, `maze_goal`, `reach=1`, `flatCut=0`）
   - `benchmark(10)`（D ルーキー）: `7勝/10戦（勝率 70%、平均白 51.2% vs 黒 40.0%）`
   - `quickMatch(2)`: `2勝2戦`、`+240 CR` / `+40 PT`
+- （2026-11-28 / プレイ快適化＆UX仕上げ）
+  - `src/main.ts`: 通常起動時の v7 保存キャリア自動復元・節目ごとの自動セーブ（試合終了・育成・放置回収・非表示遷移）およびリーグ戦後「もう1戦」でフリー戦へ戻らずリーグ連戦となるよう修正。
+  - `src/ui/hud.ts`: タイトル見出しを「ぬりだそ」へ統一し、残り 10 秒以上のタイマーを整数秒表示（ちらつき解消）＋主要文字キャッシュ書込へ最適化。
+  - `src/audio/soundEngine.ts` & `src/ui/quickTuneDock.ts`: 操作クリック音 `playStepTick`・強化/的中チャイム `playUpgradeChime` の接続、および AI賭場六角形プレビューを 2 体平均値表示へ修正。
 - （2026-11-28 / スマホ Web Audio 解除＆音量調整）
   - `src/audio/soundEngine.ts`: `navigator.audioSession.type = 'playback'` 設定、`ctx.state !== 'running'`（`'suspended'` / `'interrupted'` 両対応）＋1サンプル無音バッファ同期再生、`DynamicsCompressorNode` 接続とマスターゲイン・効果音ゲイン引き上げ、`playUiConfirm()` 追加。
   - `src/main.ts`: capture 段階（`touchstart` / `touchend` / `pointerdown` / `click` / `keydown`）での `soundEngine.unlock()` 実行および開戦・音ON操作時の確認音再生。

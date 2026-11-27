@@ -850,11 +850,12 @@ export class QuickTuneDock {
       top.append(titleSpan, oddsSpan);
 
       const radar = new RadarChart({ size: 104, readonly: true });
-      const p = profiles[0].params;
       const axes: RadarAxis[] = PARAM_KEYS.map((key) => ({
         key,
         label: SHORT_PARAM_LABELS[key],
-        value: p[key],
+        value: Math.round(
+          (profiles[0].params[key] + profiles[1].params[key]) / 2,
+        ),
         min: 0,
         max: 10,
       }));
