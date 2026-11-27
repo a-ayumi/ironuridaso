@@ -5,44 +5,42 @@ import {
   SHOT_PATTERNS,
   type ShotPatternId,
   STAGE_PRESETS,
+  type TeamId,
 } from '../config/constants';
 import {
   type CareerState,
-  GEAR_META,
-  GEAR_SLOTS,
-  type GearSlot,
+  CONTRACT_IDS,
+  CONTRACTS,
+  type ContractId,
+  calcContractMultiplier,
   getLeagueDefinition,
   getUpgradeCosts,
-  getUsedIqPoints,
-  getUsedStatPoints,
-  INTEL_KEYS,
-  INTEL_META,
-  INTEL_PRESET_LABELS,
-  type IntelKey,
-  type IntelPresetId,
+  getUsedParamPoints,
   LEAGUES,
   type MemberBuild,
   type MemberId,
+  PARAM_KEYS,
+  PARAM_META,
+  type ParamKey,
+  PRESET_IDS,
+  PRESET_LABELS,
   PROMPT_ACTION_LABELS,
   PROMPT_ACTIONS,
   PROMPT_CONDITION_LABELS,
   PROMPT_CONDITIONS,
+  type PresetId,
   type PromptAction,
   type PromptCondition,
   type PromptRule,
-  STAT_KEYS,
-  STAT_META,
-  type StatKey,
 } from '../core/progression';
-import type { BenchmarkReport, QuickMatchSummary } from '../core/world';
-import {
-  type RadarAxis,
-  RadarChart,
-  SHORT_INTEL_LABELS,
-  SHORT_STAT_LABELS,
-} from './radarChart';
+import type {
+  ArenaCard,
+  BenchmarkReport,
+  QuickMatchSummary,
+} from '../core/world';
+import { type RadarAxis, RadarChart, SHORT_PARAM_LABELS } from './radarChart';
 
-export type ManagerTab = 'league' | 'roster' | 'prompt';
+export type ManagerTab = 'league' | 'arena' | 'roster';
 
 export interface ManagerPanelCallbacks {
   getCareer: () => CareerState;
@@ -54,17 +52,30 @@ export interface ManagerPanelCallbacks {
     readonly credits: number;
     readonly elapsedSec: number;
   };
-  onStartLeagueMatch: (mode: ControlMode) => void;
-  onQuickMatch: (count: number) => QuickMatchSummary;
-  onAdjustStat: (memberId: MemberId, key: StatKey, delta: number) => boolean;
-  onResetStats: (memberId: MemberId) => boolean;
-  onBuyStatCap: (memberId: MemberId) => boolean;
-  onUpgradeGear: (memberId: MemberId, slot: GearSlot) => boolean;
+  onClaimBailout: () => number;
+  onStartLeagueMatch: (
+    mode: ControlMode,
+    options: {
+      readonly betCredits: number;
+      readonly contracts: readonly ContractId[];
+    },
+  ) => void;
+  onQuickMatch: (
+    count: number,
+    contracts: readonly ContractId[],
+  ) => QuickMatchSummary;
+  getArenaCard: () => ArenaCard;
+  onDrawArenaCard: () => ArenaCard;
+  onStartArenaBet: (
+    card: ArenaCard,
+    side: TeamId,
+    betCredits: number,
+  ) => boolean;
+  onAdjustParam: (memberId: MemberId, key: ParamKey, delta: number) => boolean;
+  onResetParams: (memberId: MemberId) => boolean;
+  onApplyPreset: (memberId: MemberId, preset: PresetId) => boolean;
+  onBuyPointsCap: (memberId: MemberId) => boolean;
   onSelectShotPattern: (memberId: MemberId, pattern: ShotPatternId) => boolean;
-  onAdjustIntel: (memberId: MemberId, key: IntelKey, delta: number) => boolean;
-  onResetIntel: (memberId: MemberId) => boolean;
-  onApplyPreset: (memberId: MemberId, preset: IntelPresetId) => boolean;
-  onBuyIqCap: (memberId: MemberId) => boolean;
   onBuyPromptSlot: (memberId: MemberId) => boolean;
   onUpdatePrompt: (
     memberId: MemberId,
@@ -75,13 +86,6 @@ export interface ManagerPanelCallbacks {
   onNotify: (message: string) => void;
   onOpenStateChange?: (open: boolean) => void;
 }
-
-const PRESET_ORDER: readonly IntelPresetId[] = [
-  'balanced',
-  'turf',
-  'ambush',
-  'center',
-];
 
 function formatPercent(ratio: number): string {
   return `${(Math.max(0, Math.min(1, ratio)) * 100).toFixed(1)}%`;
@@ -98,8 +102,16 @@ function formatWinnerShort(winner: 'white' | 'black' | 'draw'): string {
   return '引分';
 }
 
+const SHORT_SHOT_NAMES: Record<ShotPatternId, string> = {
+  standard: '標準',
+  spread: '3拡散',
+  burst: '3連',
+  sniper: '狙撃',
+  lob: '曲射',
+};
+
 /**
- * DOM API のみで構築する白黒モノクロ MOC 育成・リーグ・AIプロンプト管理パネル。
+ * DOM API のみで構築する白黒スタイリッシュモダン 3 タブ管理パネル（リーグ / AI賭場 / 編成）。
  */
 export class ManagerPanel {
   private readonly callbacks: ManagerPanelCallbacks;
@@ -107,13 +119,17 @@ export class ManagerPanel {
   private readonly leagueBadgeEl: HTMLElement;
   private readonly progressPillEl: HTMLElement;
   private readonly creditsPillEl: HTMLElement;
-  private readonly researchPillEl: HTMLElement;
+  private readonly streakPillEl: HTMLElement;
   private readonly tabButtons: Record<ManagerTab, HTMLButtonElement>;
   private readonly bodyEl: HTMLElement;
 
   private openFlag = false;
   private activeTab: ManagerTab = 'league';
   private selectedMember: MemberId = 'w1';
+  private selectedContracts = new Set<ContractId>();
+  private leagueBetRatio: 0 | 0.25 | 0.5 | 1 = 0;
+  private arenaBetSide: TeamId = 'white';
+  private arenaBetAmount = 40;
   private lastQuickSummary: QuickMatchSummary | null = null;
   private lastBenchmark: BenchmarkReport | null = null;
   private prevBenchmark: BenchmarkReport | null = null;
@@ -127,12 +143,11 @@ export class ManagerPanel {
     this.overlayEl.className = 'mgr-overlay mgr-overlay-hidden';
     this.overlayEl.setAttribute('role', 'dialog');
     this.overlayEl.setAttribute('aria-modal', 'true');
-    this.overlayEl.setAttribute('aria-label', '育成・リーグ管理パネル');
+    this.overlayEl.setAttribute('aria-label', 'リーグ・AI賭場・編成パネル');
 
     const modal = document.createElement('div');
     modal.className = 'mgr-modal';
 
-    // ヘッダー
     const header = document.createElement('div');
     header.className = 'mgr-header';
 
@@ -150,38 +165,43 @@ export class ManagerPanel {
     headerRight.className = 'mgr-header-right';
     this.creditsPillEl = document.createElement('span');
     this.creditsPillEl.className = 'mgr-resource-pill';
-    this.creditsPillEl.textContent = 'CR 0';
-    this.researchPillEl = document.createElement('span');
-    this.researchPillEl.className = 'mgr-resource-pill';
-    this.researchPillEl.textContent = '研究PT 0';
+    this.creditsPillEl.textContent = '120 CR';
+    this.streakPillEl = document.createElement('span');
+    this.streakPillEl.className = 'mgr-progress-pill';
+    this.streakPillEl.textContent = '連勝 0';
     const closeBtn = this.createButton('閉じる', false, () => {
       this.close();
     });
-    headerRight.append(this.creditsPillEl, this.researchPillEl, closeBtn);
+    headerRight.append(this.creditsPillEl, this.streakPillEl, closeBtn);
     header.append(headerLeft, headerRight);
 
-    // タブバー
     const tabs = document.createElement('div');
     tabs.className = 'mgr-tabs';
-    tabs.setAttribute('role', 'tablist');
-
-    const leagueTab = this.createTabButton('league', 'リーグ');
-    const rosterTab = this.createTabButton('roster', '能力・ギア');
-    const promptTab = this.createTabButton('prompt', 'AI思考プロンプト');
-    this.tabButtons = {
-      league: leagueTab,
-      roster: rosterTab,
-      prompt: promptTab,
+    const tabLabels: Record<ManagerTab, string> = {
+      league: 'リーグ・縛り',
+      arena: 'AI賭場',
+      roster: '六角形・編成',
     };
-    tabs.append(leagueTab, rosterTab, promptTab);
+    const btnMap = {} as Record<ManagerTab, HTMLButtonElement>;
+    for (const tabKey of ['league', 'arena', 'roster'] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mgr-tab-btn';
+      btn.textContent = tabLabels[tabKey];
+      btn.addEventListener('click', () => {
+        this.activeTab = tabKey;
+        this.render();
+      });
+      btnMap[tabKey] = btn;
+      tabs.append(btn);
+    }
+    this.tabButtons = btnMap;
 
-    // スクロール本体
     this.bodyEl = document.createElement('div');
     this.bodyEl.className = 'mgr-body';
 
     modal.append(header, tabs, this.bodyEl);
     this.overlayEl.append(modal);
-    container.appendChild(this.overlayEl);
 
     this.overlayEl.addEventListener('click', (e) => {
       if (e.target === this.overlayEl) {
@@ -190,39 +210,14 @@ export class ManagerPanel {
     });
 
     this.handleKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Escape' && this.openFlag) {
+      if (this.openFlag && e.key === 'Escape') {
+        e.preventDefault();
         this.close();
       }
     };
     window.addEventListener('keydown', this.handleKeyDown);
-  }
 
-  private createTabButton(tab: ManagerTab, label: string): HTMLButtonElement {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'mgr-tab-btn';
-    btn.textContent = label;
-    btn.setAttribute('role', 'tab');
-    btn.addEventListener('click', () => {
-      this.activeTab = tab;
-      this.render();
-    });
-    return btn;
-  }
-
-  private createButton(
-    label: string,
-    primary: boolean,
-    onClick: () => void,
-    disabled = false,
-  ): HTMLButtonElement {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = primary ? 'hud-button hud-button-primary' : 'hud-button';
-    btn.textContent = label;
-    btn.disabled = disabled;
-    btn.addEventListener('click', onClick);
-    return btn;
+    container.appendChild(this.overlayEl);
   }
 
   open(tab?: ManagerTab): void {
@@ -246,54 +241,58 @@ export class ManagerPanel {
     return this.openFlag;
   }
 
-  getActiveTab(): ManagerTab {
-    return this.activeTab;
-  }
-
   setQuickMatchSummary(summary: QuickMatchSummary): void {
     this.lastQuickSummary = summary;
-    if (this.openFlag) {
-      this.render();
-    }
+    if (this.openFlag) this.render();
   }
 
   setBenchmarkReport(report: BenchmarkReport): void {
-    if (this.lastBenchmark) {
-      this.prevBenchmark = this.lastBenchmark;
-    }
+    this.prevBenchmark = this.lastBenchmark;
     this.lastBenchmark = report;
-    if (this.openFlag) {
-      this.render();
-    }
+    if (this.openFlag) this.render();
   }
 
   render(): void {
     const career = this.callbacks.getCareer();
     const league = getLeagueDefinition(career.leagueIndex);
-    const isTopLeague = career.leagueIndex >= LEAGUES.length - 1;
-
     this.leagueBadgeEl.textContent = league.name;
-    this.progressPillEl.textContent = isTopLeague
-      ? `最高ランク（通算 ${career.totalWins}勝）`
-      : `昇格 ${career.leagueWins} / ${PROGRESSION_CONFIG.leagueWinsToPromote} 勝`;
-    this.creditsPillEl.textContent = `CR ${career.credits}`;
-    this.researchPillEl.textContent = `研究PT ${career.researchPts}`;
+    this.progressPillEl.textContent =
+      league.index >= LEAGUES.length - 1
+        ? `最高峰 ${career.leagueWins} 勝`
+        : `昇格 ${career.leagueWins} / ${PROGRESSION_CONFIG.leagueWinsToPromote} 勝`;
+    this.creditsPillEl.textContent = `${career.credits} CR`;
+    this.streakPillEl.textContent = `連勝 ${career.currentWinStreak} (最高 ${career.bestWinStreak})`;
 
-    for (const tabKey of ['league', 'roster', 'prompt'] as const) {
-      const btn = this.tabButtons[tabKey];
-      const active = this.activeTab === tabKey;
-      btn.classList.toggle('mgr-tab-btn-active', active);
-      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    for (const key of ['league', 'arena', 'roster'] as const) {
+      this.tabButtons[key].classList.toggle(
+        'mgr-tab-btn-active',
+        this.activeTab === key,
+      );
     }
 
     this.bodyEl.replaceChildren();
     if (this.activeTab === 'league') {
       this.renderLeagueTab(career);
-    } else if (this.activeTab === 'roster') {
-      this.renderRosterTab(career);
+    } else if (this.activeTab === 'arena') {
+      this.renderArenaTab(career);
     } else {
-      this.renderPromptTab(career);
+      this.renderRosterTab(career);
     }
+  }
+
+  private createButton(
+    label: string,
+    primary: boolean,
+    onClick: () => void,
+    disabled = false,
+  ): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = primary ? 'hud-button hud-button-primary' : 'hud-button';
+    btn.textContent = label;
+    btn.disabled = disabled;
+    btn.addEventListener('click', onClick);
+    return btn;
   }
 
   private renderMemberSwitch(career: CareerState): HTMLElement {
@@ -328,8 +327,10 @@ export class ManagerPanel {
     const league = getLeagueDefinition(career.leagueIndex);
     const stagePreset = STAGE_PRESETS[league.stageId];
     const pendingIdle = this.callbacks.getPendingIdleCredits();
+    const contractList = [...this.selectedContracts];
+    const mult = calcContractMultiplier(contractList);
+    const betCredits = Math.floor(career.credits * this.leagueBetRatio);
 
-    // 現在リーグ情報セクション
     const hero = document.createElement('section');
     hero.className = 'mgr-section';
 
@@ -337,7 +338,7 @@ export class ManagerPanel {
     heroHead.className = 'mgr-section-head';
     const heroTitle = document.createElement('h3');
     heroTitle.className = 'mgr-section-title';
-    heroTitle.textContent = `現在リーグ: ${league.name}（敵: ${league.enemyTeamName}）`;
+    heroTitle.textContent = `${league.name} // 敵: ${league.enemyTeamName}`;
     const heroSub = document.createElement('span');
     heroSub.className = 'mgr-section-sub';
     heroSub.textContent = `通算 ${career.totalWins}勝 / ${career.totalMatches}戦`;
@@ -350,81 +351,143 @@ export class ManagerPanel {
     const metaGrid = document.createElement('div');
     metaGrid.className = 'mgr-league-meta';
     metaGrid.append(
-      this.createMetaCard('対象ステージ', stagePreset.label),
+      this.createMetaCard('ステージ', stagePreset.shortLabel),
       this.createMetaCard(
         '勝利報酬',
-        `+${league.winCredits} CR / +${league.winResearchPts} 研究PT`,
+        `${Math.round(league.winCredits * mult)} CR (x${mult.toFixed(1)})`,
       ),
-      this.createMetaCard('放置収益レート', `${league.idleCrPerMin} CR / 分`),
+      this.createMetaCard('放置収益', `${league.idleCrPerMin} CR / 分`),
     );
+
+    // 縛りコントラクト（ハイリスク・ハイリターン）
+    const contractBlock = document.createElement('div');
+    contractBlock.className = 'mgr-subblock';
+    const contractLabel = document.createElement('div');
+    contractLabel.className = 'mgr-subblock-title';
+    contractLabel.textContent = `縛りコントラクト（現在報酬倍率 x${mult.toFixed(1)}）`;
+    const contractRow = document.createElement('div');
+    contractRow.className = 'mgr-contract-row';
+
+    for (const cId of CONTRACT_IDS) {
+      const def = CONTRACTS[cId];
+      const active = this.selectedContracts.has(cId);
+      const btn = this.createButton(
+        `${def.label} (+${def.bonusMult.toFixed(1)}x)`,
+        active,
+        () => {
+          if (active) this.selectedContracts.delete(cId);
+          else this.selectedContracts.add(cId);
+          this.render();
+        },
+      );
+      btn.title = def.desc;
+      contractRow.append(btn);
+    }
+    contractBlock.append(contractLabel, contractRow);
+
+    // リーグ賭けベット選択
+    const betBlock = document.createElement('div');
+    betBlock.className = 'mgr-subblock';
+    const payoutPreview =
+      betCredits > 0 ? Math.round(betCredits * (1 + 0.8 * mult)) : 0;
+    const betLabel = document.createElement('div');
+    betLabel.className = 'mgr-subblock-title';
+    betLabel.textContent =
+      betCredits > 0
+        ? `追加ベット: ${betCredits} CR（勝てば ${payoutPreview} CR 払戻 / 負ければ没収）`
+        : '追加ベット: なし（0 CR）';
+    const betRow = document.createElement('div');
+    betRow.className = 'mgr-bet-row';
+    const ratioOptions: ReadonlyArray<{
+      readonly r: 0 | 0.25 | 0.5 | 1;
+      readonly label: string;
+    }> = [
+      { r: 0, label: '賭けなし' },
+      { r: 0.25, label: '25%賭け' },
+      { r: 0.5, label: '50%賭け' },
+      { r: 1, label: 'ALL-IN' },
+    ];
+    for (const opt of ratioOptions) {
+      betRow.append(
+        this.createButton(
+          opt.label,
+          this.leagueBetRatio === opt.r,
+          () => {
+            this.leagueBetRatio = opt.r;
+            this.render();
+          },
+          opt.r > 0 && career.credits <= 0,
+        ),
+      );
+    }
+    betBlock.append(betLabel, betRow);
 
     const actions = document.createElement('div');
     actions.className = 'mgr-inline-actions';
-    const spectateBtn = this.createButton('AI観戦でリーグ戦', true, () => {
-      this.close();
-      this.callbacks.onStartLeagueMatch('spectate');
-    });
-    const manualBtn = this.createButton('手動TPSで参戦', false, () => {
-      this.close();
-      this.callbacks.onStartLeagueMatch('manual');
-    });
-    const quick1Btn = this.createButton('1試合を即早送り', false, () => {
-      const summary = this.callbacks.onQuickMatch(1);
-      this.lastQuickSummary = summary;
-      this.render();
-    });
-    const quick3Btn = this.createButton('3試合まとめ早送り', false, () => {
-      const summary = this.callbacks.onQuickMatch(3);
-      this.lastQuickSummary = summary;
-      this.render();
-    });
-    const idleBtn = this.createButton(
-      `放置収益を回収（+${pendingIdle.credits} CR）`,
-      false,
-      () => {
-        const claimed = this.callbacks.onClaimIdleCredits();
-        if (claimed.credits > 0) {
-          this.callbacks.onNotify(
-            `放置収益 +${claimed.credits} CR を回収しました`,
-          );
-        }
+    actions.append(
+      this.createButton('AI観戦で出撃', true, () => {
+        this.close();
+        this.callbacks.onStartLeagueMatch('spectate', {
+          betCredits,
+          contracts: contractList,
+        });
+      }),
+      this.createButton('手動TPSで参戦', false, () => {
+        this.close();
+        this.callbacks.onStartLeagueMatch('manual', {
+          betCredits,
+          contracts: contractList,
+        });
+      }),
+      this.createButton('1試合早送り', false, () => {
+        const summary = this.callbacks.onQuickMatch(1, contractList);
+        this.lastQuickSummary = summary;
         this.render();
-      },
-      pendingIdle.credits <= 0,
+      }),
+      this.createButton(
+        `放置回収 (+${pendingIdle.credits} CR)`,
+        false,
+        () => {
+          const claimed = this.callbacks.onClaimIdleCredits();
+          if (claimed.credits > 0) {
+            this.callbacks.onNotify(`放置収益 +${claimed.credits} CR を回収`);
+          }
+          this.render();
+        },
+        pendingIdle.credits <= 0,
+      ),
     );
-    actions.append(spectateBtn, manualBtn, quick1Btn, quick3Btn, idleBtn);
 
-    hero.append(heroHead, desc, metaGrid, actions);
+    hero.append(heroHead, desc, metaGrid, contractBlock, betBlock, actions);
 
-    // 直近の早送り結果サマリー
     if (this.lastQuickSummary) {
       const sum = this.lastQuickSummary;
       const latest = sum.results[sum.results.length - 1];
       const box = document.createElement('div');
       box.className = 'mgr-summary-box';
       const lines: string[] = [
-        `早送り結果（${sum.matches}戦）: ${sum.wins}勝 ${sum.losses}敗 ${sum.draws}分 ／ 獲得 +${sum.totalCreditsEarned} CR・+${sum.totalResearchEarned} 研究PT`,
+        `早送り結果: ${sum.wins}勝 ${sum.losses}敗 ${sum.draws}分 ／ +${sum.totalCreditsEarned} CR`,
       ];
       if (latest) {
         lines.push(
-          `最終戦: ${formatWinnerShort(latest.winner)}（白 ${formatPercent(latest.whiteRatio)} vs 黒 ${formatPercent(latest.blackRatio)}）`,
+          `${formatWinnerShort(latest.winner)} (${formatPercent(latest.whiteRatio)} vs ${formatPercent(latest.blackRatio)})`,
         );
       }
       if (sum.promotedCount > 0) {
-        lines.push(`昇格達成！ 現在のリーグは「${sum.currentLeagueName}」です`);
+        lines.push(`昇格！ ${sum.currentLeagueName}`);
       }
       box.textContent = lines.join(' ／ ');
       hero.append(box);
     }
 
-    // D〜S 全5リーグ一覧表
+    // D〜S 全5リーグ一覧
     const listSection = document.createElement('section');
     listSection.className = 'mgr-section';
     const listHead = document.createElement('div');
     listHead.className = 'mgr-section-head';
     const listTitle = document.createElement('h3');
     listTitle.className = 'mgr-section-title';
-    listTitle.textContent = 'D〜S 全 5 リーグ一覧（各 4 勝で自動昇格）';
+    listTitle.textContent = 'D〜S リーグ一覧（4勝昇格）';
     listHead.append(listTitle);
 
     const listWrap = document.createElement('div');
@@ -452,7 +515,14 @@ export class ManagerPanel {
 
       const rewardEl = document.createElement('span');
       rewardEl.className = 'mgr-league-mono';
-      rewardEl.textContent = `勝 ${item.winCredits}CR / ${item.idleCrPerMin}/分`;
+      const enemySum =
+        item.enemyParams.paint +
+        item.enemyParams.aim +
+        item.enemyParams.mobility +
+        item.enemyParams.ink +
+        item.enemyParams.tactics +
+        item.enemyParams.teamwork;
+      rewardEl.textContent = `敵${enemySum}pt / ${item.winCredits}CR`;
 
       const statusEl = document.createElement('span');
       statusEl.className = isCurrent
@@ -472,109 +542,303 @@ export class ManagerPanel {
     this.bodyEl.append(hero, listSection);
   }
 
+  private renderArenaTab(career: CareerState): void {
+    const card = this.callbacks.getArenaCard();
+    const hitRate =
+      career.arenaMatches > 0
+        ? Math.round((career.arenaWins / career.arenaMatches) * 100)
+        : 0;
+
+    // 戦績＋破産救済ストリップ
+    const statsSection = document.createElement('section');
+    statsSection.className = 'mgr-section';
+    const statsHead = document.createElement('div');
+    statsHead.className = 'mgr-section-head';
+    const statsTitle = document.createElement('h3');
+    statsTitle.className = 'mgr-section-title';
+    statsTitle.textContent = 'AI 観戦オッズ賭場（UNDERGROUND ARENA）';
+    const statsSub = document.createElement('span');
+    statsSub.className = 'mgr-section-sub';
+    statsSub.textContent = `的中 ${career.arenaWins}/${career.arenaMatches} (${hitRate}%) | 連勝 ${career.arenaStreak} (最高 ${career.arenaBestStreak})`;
+    statsHead.append(statsTitle, statsSub);
+
+    const bailoutNeeded =
+      career.credits < PROGRESSION_CONFIG.bailoutThresholdCr;
+    const bailRow = document.createElement('div');
+    bailRow.className = 'mgr-inline-actions';
+    const descEl = document.createElement('span');
+    descEl.className = 'mgr-section-sub';
+    descEl.textContent =
+      '未知 AI チーム同士の六角形ステータス・弾種・オッズを見極めて CR を賭ける観戦勝負。';
+    bailRow.append(descEl);
+    if (bailoutNeeded) {
+      bailRow.append(
+        this.createButton(
+          `資金補給 (+${PROGRESSION_CONFIG.bailoutCredits} CR)`,
+          true,
+          () => {
+            const added = this.callbacks.onClaimBailout();
+            if (added > 0) {
+              this.callbacks.onNotify(`スポンサー救済 +${added} CR を受取`);
+            }
+            this.render();
+          },
+        ),
+      );
+    }
+    statsSection.append(statsHead, bailRow);
+
+    // 対戦カード
+    const cardSection = document.createElement('section');
+    cardSection.className = 'mgr-section';
+    const cardHead = document.createElement('div');
+    cardHead.className = 'mgr-section-head';
+    const cardTitle = document.createElement('h3');
+    cardTitle.className = 'mgr-section-title';
+    cardTitle.textContent = `CARD #${card.cardId} // ${card.title}`;
+    const drawBtn = this.createButton('別カードを引く', false, () => {
+      this.callbacks.onDrawArenaCard();
+      this.render();
+    });
+    cardHead.append(cardTitle, drawBtn);
+
+    const vsGrid = document.createElement('div');
+    vsGrid.className = 'arena-vs-grid';
+
+    const buildSideBox = (
+      side: TeamId,
+      teamLabel: string,
+      name: string,
+      profiles: readonly [
+        ArenaCard['whiteProfiles'][number],
+        ArenaCard['whiteProfiles'][number],
+      ],
+      odds: number,
+    ) => {
+      const box = document.createElement('div');
+      box.className =
+        this.arenaBetSide === side
+          ? 'arena-team-card arena-team-card-selected'
+          : 'arena-team-card';
+
+      const top = document.createElement('div');
+      top.className = 'arena-team-top';
+      const titleSpan = document.createElement('span');
+      titleSpan.className = 'arena-team-name';
+      titleSpan.textContent = `${teamLabel}: ${name}`;
+      const oddsSpan = document.createElement('span');
+      oddsSpan.className = 'arena-odds-pill';
+      oddsSpan.textContent = `x${odds.toFixed(2)}`;
+      top.append(titleSpan, oddsSpan);
+
+      const radar = new RadarChart({ size: 152, readonly: true });
+      const p = profiles[0].params;
+      const axes: RadarAxis[] = PARAM_KEYS.map((key) => ({
+        key,
+        label: SHORT_PARAM_LABELS[key],
+        value: p[key],
+        min: 0,
+        max: 10,
+      }));
+      radar.update(axes, 0);
+
+      const shotsEl = document.createElement('div');
+      shotsEl.className = 'arena-shots-line';
+      shotsEl.textContent = `弾: ${SHORT_SHOT_NAMES[profiles[0].shotPattern]} / ${SHORT_SHOT_NAMES[profiles[1].shotPattern]}`;
+
+      const pickBtn = this.createButton(
+        `${teamLabel}に賭ける (x${odds.toFixed(2)})`,
+        this.arenaBetSide === side,
+        () => {
+          this.arenaBetSide = side;
+          this.render();
+        },
+      );
+
+      box.append(top, radar.element, shotsEl, pickBtn);
+      return box;
+    };
+
+    vsGrid.append(
+      buildSideBox(
+        'white',
+        '白チーム',
+        card.whiteTeamName,
+        card.whiteProfiles,
+        card.whiteOdds,
+      ),
+      buildSideBox(
+        'black',
+        '黒チーム',
+        card.blackTeamName,
+        card.blackProfiles,
+        card.blackOdds,
+      ),
+    );
+
+    // 賭け金選択＋開始
+    const safeBet = Math.min(career.credits, Math.max(10, this.arenaBetAmount));
+    const chosenOdds =
+      this.arenaBetSide === 'white' ? card.whiteOdds : card.blackOdds;
+    const estPayout = Math.round(safeBet * chosenOdds);
+
+    const betRow = document.createElement('div');
+    betRow.className = 'mgr-bet-row';
+    const betText = document.createElement('span');
+    betText.className = 'mgr-section-sub';
+    betText.textContent =
+      career.credits > 0
+        ? `賭け金 ${safeBet} CR -> 的中で ${estPayout} CR 払戻`
+        : 'CR 不足（上の資金補給を使用できます）';
+
+    const amounts = [
+      { label: '20 CR', val: 20 },
+      { label: '50 CR', val: 50 },
+      { label: '100 CR', val: 100 },
+      { label: 'ALL-IN', val: career.credits },
+    ];
+    for (const a of amounts) {
+      betRow.append(
+        this.createButton(
+          a.label,
+          safeBet === Math.min(career.credits, a.val) && a.val > 0,
+          () => {
+            this.arenaBetAmount = Math.max(10, a.val);
+            this.render();
+          },
+          career.credits <= 0 ||
+            (a.val !== career.credits && career.credits < a.val),
+        ),
+      );
+    }
+
+    const startBtn = this.createButton(
+      `賭けてAI観戦開始 (${safeBet} CR)`,
+      true,
+      () => {
+        if (this.callbacks.onStartArenaBet(card, this.arenaBetSide, safeBet)) {
+          this.close();
+        }
+      },
+      career.credits <= 0 || safeBet <= 0,
+    );
+
+    cardSection.append(cardHead, vsGrid, betText, betRow, startBtn);
+    this.bodyEl.append(statsSection, cardSection);
+  }
+
   private renderRosterTab(career: CareerState): void {
     const member = this.getSelectedMember(career);
-    const usedStat = getUsedStatPoints(member);
-    const remainStat = member.statPointsCap - usedStat;
+    const used = getUsedParamPoints(member);
+    const remain = Math.max(0, member.pointsCap - used);
     const costs = getUpgradeCosts(member);
 
     this.bodyEl.append(this.renderMemberSwitch(career));
 
-    // 基礎能力 4 項目セクション
-    const statSection = document.createElement('section');
-    statSection.className = 'mgr-section';
+    // 六角形 6 パラメータセクション
+    const paramSection = document.createElement('section');
+    paramSection.className = 'mgr-section';
 
-    const statHead = document.createElement('div');
-    statHead.className = 'mgr-section-head';
-    const statTitle = document.createElement('h3');
-    statTitle.className = 'mgr-section-title';
-    statTitle.textContent = `基礎能力 4 項目（残り ${remainStat} / 上限 ${member.statPointsCap} pt）`;
+    const paramHead = document.createElement('div');
+    paramHead.className = 'mgr-section-head';
+    const paramTitle = document.createElement('h3');
+    paramTitle.className = 'mgr-section-title';
+    paramTitle.textContent = `六角形パラメータ（残り ${remain} / 上限 ${member.pointsCap} pt）`;
 
-    const statActions = document.createElement('div');
-    statActions.className = 'mgr-inline-actions';
-    const resetBtn = this.createButton('全リセット', false, () => {
-      if (this.callbacks.onResetStats(member.id)) {
-        this.render();
-      }
-    });
-    const buyCapLabel =
-      costs.statCapCr === null
-        ? '能力上限 最大'
-        : `能力上限+${PROGRESSION_CONFIG.statCapStep}（${costs.statCapCr} CR）`;
-    const buyCapBtn = this.createButton(
-      buyCapLabel,
-      true,
-      () => {
-        if (this.callbacks.onBuyStatCap(member.id)) {
-          this.callbacks.onNotify(
-            `${member.name} の能力上限を +${PROGRESSION_CONFIG.statCapStep} 拡張しました`,
-          );
-          this.render();
-        }
-      },
-      costs.statCapCr === null || career.credits < costs.statCapCr,
+    const paramActions = document.createElement('div');
+    paramActions.className = 'mgr-inline-actions';
+    paramActions.append(
+      this.createButton('全リセット', false, () => {
+        if (this.callbacks.onResetParams(member.id)) this.render();
+      }),
+      this.createButton(
+        costs.pointsCapCr === null
+          ? '上限 MAX'
+          : `上限+${PROGRESSION_CONFIG.pointsCapStep} (${costs.pointsCapCr} CR)`,
+        true,
+        () => {
+          if (this.callbacks.onBuyPointsCap(member.id)) {
+            this.callbacks.onNotify(
+              `${member.name} の上限を +${PROGRESSION_CONFIG.pointsCapStep} 拡張`,
+            );
+            this.render();
+          }
+        },
+        costs.pointsCapCr === null || career.credits < costs.pointsCapCr,
+      ),
     );
-    statActions.append(resetBtn, buyCapBtn);
-    statHead.append(statTitle, statActions);
+    paramHead.append(paramTitle, paramActions);
 
-    const statGrid = document.createElement('div');
-    statGrid.className = 'mgr-grid-2';
-    for (const key of STAT_KEYS) {
-      const meta = STAT_META[key];
-      const val = member.stats[key];
-      const card = this.createAdjustableParamCard({
-        label: meta.label,
-        desc: meta.desc,
-        value: val,
-        min: PROGRESSION_CONFIG.minStatLevel,
-        max: PROGRESSION_CONFIG.maxStatLevel,
-        canInc: remainStat > 0 && val < PROGRESSION_CONFIG.maxStatLevel,
-        canDec: val > PROGRESSION_CONFIG.minStatLevel,
-        onDec: () => {
-          if (this.callbacks.onAdjustStat(member.id, key, -1)) {
+    const presetRow = document.createElement('div');
+    presetRow.className = 'mgr-inline-actions';
+    const presetLabel = document.createElement('span');
+    presetLabel.className = 'mgr-section-sub';
+    presetLabel.textContent = 'プリセット:';
+    presetRow.append(presetLabel);
+    for (const p of PRESET_IDS) {
+      presetRow.append(
+        this.createButton(PRESET_LABELS[p], false, () => {
+          if (this.callbacks.onApplyPreset(member.id, p)) {
             this.render();
           }
-        },
-        onInc: () => {
-          if (this.callbacks.onAdjustStat(member.id, key, 1)) {
-            this.render();
-          }
-        },
-      });
-      statGrid.append(card);
+        }),
+      );
     }
 
-    statSection.append(statHead);
-
-    const statRadarLayout = document.createElement('div');
-    statRadarLayout.className = 'mgr-radar-layout';
-    const statRadar = new RadarChart({
+    const radarLayout = document.createElement('div');
+    radarLayout.className = 'mgr-radar-layout';
+    const radar = new RadarChart({
       size: 204,
       onAdjust: (key, delta) => {
-        if (this.callbacks.onAdjustStat(member.id, key as StatKey, delta)) {
+        if (this.callbacks.onAdjustParam(member.id, key as ParamKey, delta)) {
           this.render();
         }
       },
     });
-    const statAxes: RadarAxis[] = STAT_KEYS.map((key) => ({
+    const axes: RadarAxis[] = PARAM_KEYS.map((key) => ({
       key,
-      label: SHORT_STAT_LABELS[key],
-      value: member.stats[key],
-      min: PROGRESSION_CONFIG.minStatLevel,
-      max: PROGRESSION_CONFIG.maxStatLevel,
+      label: SHORT_PARAM_LABELS[key],
+      value: member.params[key],
+      min: PROGRESSION_CONFIG.minParamLevel,
+      max: PROGRESSION_CONFIG.maxParamLevel,
     }));
-    statRadar.update(statAxes, remainStat);
-    statRadarLayout.append(statRadar.element, statGrid);
-    statSection.append(statRadarLayout);
+    radar.update(axes, remain);
 
-    // 玉の出かた（5種ショットパターン、いつでも無料切替）
+    const paramGrid = document.createElement('div');
+    paramGrid.className = 'mgr-grid-2';
+    for (const key of PARAM_KEYS) {
+      const meta = PARAM_META[key];
+      const val = member.params[key];
+      paramGrid.append(
+        this.createAdjustableParamCard({
+          label: meta.label,
+          desc: meta.desc,
+          value: val,
+          min: PROGRESSION_CONFIG.minParamLevel,
+          max: PROGRESSION_CONFIG.maxParamLevel,
+          canInc: remain > 0 && val < PROGRESSION_CONFIG.maxParamLevel,
+          canDec: val > PROGRESSION_CONFIG.minParamLevel,
+          onDec: () => {
+            if (this.callbacks.onAdjustParam(member.id, key, -1)) this.render();
+          },
+          onInc: () => {
+            if (this.callbacks.onAdjustParam(member.id, key, 1)) this.render();
+          },
+        }),
+      );
+    }
+
+    radarLayout.append(radar.element, paramGrid);
+    paramSection.append(paramHead, presetRow, radarLayout);
+
+    // 玉の出かた
     const shotSection = document.createElement('section');
     shotSection.className = 'mgr-section';
     const shotHead = document.createElement('div');
     shotHead.className = 'mgr-section-head';
     const shotTitle = document.createElement('h3');
     shotTitle.className = 'mgr-section-title';
-    shotTitle.textContent = '玉の出かた（ショットカスタム・無料切替）';
+    shotTitle.textContent = '玉の出かた（無料切替）';
     shotHead.append(shotTitle);
 
     const shotGrid = document.createElement('div');
@@ -590,213 +854,24 @@ export class ManagerPanel {
       btn.textContent = cfg.label;
       btn.addEventListener('click', () => {
         if (this.callbacks.onSelectShotPattern(member.id, patternId)) {
-          this.callbacks.onNotify(
-            `${member.name} の玉の出かたを「${cfg.label}」に変更しました`,
-          );
           this.render();
         }
       });
       shotGrid.append(btn);
     }
-
     const shotDesc = document.createElement('p');
     shotDesc.className = 'mgr-shot-desc';
-    shotDesc.textContent = `現在選択中: ${SHOT_PATTERNS[member.shotPattern].label} — ${SHOT_PATTERNS[member.shotPattern].desc}`;
+    shotDesc.textContent = `${SHOT_PATTERNS[member.shotPattern].label} — ${SHOT_PATTERNS[member.shotPattern].desc}`;
     shotSection.append(shotHead, shotGrid, shotDesc);
 
-    // ギア 4 部位セクション
-    const gearSection = document.createElement('section');
-    gearSection.className = 'mgr-section';
-    const gearHead = document.createElement('div');
-    gearHead.className = 'mgr-section-head';
-    const gearTitle = document.createElement('h3');
-    gearTitle.className = 'mgr-section-title';
-    gearTitle.textContent = 'ギア 4 部位（CR で恒久強化）';
-    gearHead.append(gearTitle);
-
-    const gearGrid = document.createElement('div');
-    gearGrid.className = 'mgr-grid-2';
-    for (const slot of GEAR_SLOTS) {
-      const meta = GEAR_META[slot];
-      const lv = member.gear[slot];
-      const cost = costs.gearCr[slot];
-
-      const card = document.createElement('div');
-      card.className = 'mgr-param-card';
-
-      const top = document.createElement('div');
-      top.className = 'mgr-param-top';
-      const nameEl = document.createElement('span');
-      nameEl.className = 'mgr-param-name';
-      nameEl.textContent = meta.label;
-      const lvEl = document.createElement('span');
-      lvEl.className = 'mgr-param-val';
-      lvEl.textContent = `Lv ${lv} / ${PROGRESSION_CONFIG.maxGearLevel}`;
-      top.append(nameEl, lvEl);
-
-      const descEl = document.createElement('span');
-      descEl.className = 'mgr-param-desc';
-      descEl.textContent = meta.desc;
-
-      const barRow = document.createElement('div');
-      barRow.className = 'mgr-param-bar-row';
-      const track = document.createElement('div');
-      track.className = 'mgr-bar-track';
-      const fill = document.createElement('div');
-      fill.className = 'mgr-bar-fill';
-      fill.style.width = `${(lv / PROGRESSION_CONFIG.maxGearLevel) * 100}%`;
-      track.append(fill);
-
-      const btnLabel = cost === null ? 'MAX' : `強化 ${cost} CR`;
-      const upBtn = this.createButton(
-        btnLabel,
-        false,
-        () => {
-          if (this.callbacks.onUpgradeGear(member.id, slot)) {
-            this.callbacks.onNotify(
-              `${member.name} の${meta.label}を Lv${lv + 1} に強化しました`,
-            );
-            this.render();
-          }
-        },
-        cost === null || career.credits < cost,
-      );
-      barRow.append(track, upBtn);
-
-      card.append(top, descEl, barRow);
-      gearGrid.append(card);
-    }
-
-    gearSection.append(gearHead, gearGrid);
-    this.bodyEl.append(statSection, shotSection, gearSection);
-  }
-
-  private renderPromptTab(career: CareerState): void {
-    const member = this.getSelectedMember(career);
-    const usedIq = getUsedIqPoints(member);
-    const remainIq = member.iqPointsCap - usedIq;
-    const costs = getUpgradeCosts(member);
-
-    this.bodyEl.append(this.renderMemberSwitch(career));
-
-    // 細分化 8 知性パラメータ
-    const intelSection = document.createElement('section');
-    intelSection.className = 'mgr-section';
-
-    const intelHead = document.createElement('div');
-    intelHead.className = 'mgr-section-head';
-    const intelTitle = document.createElement('h3');
-    intelTitle.className = 'mgr-section-title';
-    intelTitle.textContent = `細分化 8 知性パラメータ（残り ${remainIq} / 上限 ${member.iqPointsCap} IQ）`;
-
-    const intelActions = document.createElement('div');
-    intelActions.className = 'mgr-inline-actions';
-    const resetIqBtn = this.createButton('全リセット', false, () => {
-      if (this.callbacks.onResetIntel(member.id)) {
-        this.render();
-      }
-    });
-    const buyIqLabel =
-      costs.iqCapPt === null
-        ? 'IQ上限 最大'
-        : `IQ上限+${PROGRESSION_CONFIG.iqCapStep}（${costs.iqCapPt} 研究PT）`;
-    const buyIqBtn = this.createButton(
-      buyIqLabel,
-      true,
-      () => {
-        if (this.callbacks.onBuyIqCap(member.id)) {
-          this.callbacks.onNotify(
-            `${member.name} の IQ 上限を +${PROGRESSION_CONFIG.iqCapStep} 拡張しました`,
-          );
-          this.render();
-        }
-      },
-      costs.iqCapPt === null || career.researchPts < costs.iqCapPt,
-    );
-    intelActions.append(resetIqBtn, buyIqBtn);
-    intelHead.append(intelTitle, intelActions);
-
-    // プリセット行
-    const presetRow = document.createElement('div');
-    presetRow.className = 'mgr-inline-actions';
-    const presetLabel = document.createElement('span');
-    presetLabel.className = 'mgr-section-sub';
-    presetLabel.textContent = 'プリセット配分:';
-    presetRow.append(presetLabel);
-    for (const presetId of PRESET_ORDER) {
-      const btn = this.createButton(
-        INTEL_PRESET_LABELS[presetId],
-        false,
-        () => {
-          if (this.callbacks.onApplyPreset(member.id, presetId)) {
-            this.callbacks.onNotify(
-              `${member.name} に「${INTEL_PRESET_LABELS[presetId]}」配分を適用しました`,
-            );
-            this.render();
-          }
-        },
-      );
-      presetRow.append(btn);
-    }
-
-    const intelGrid = document.createElement('div');
-    intelGrid.className = 'mgr-grid-2';
-    for (const key of INTEL_KEYS) {
-      const meta = INTEL_META[key];
-      const val = member.intel[key];
-      const card = this.createAdjustableParamCard({
-        label: meta.label,
-        desc: meta.desc,
-        value: val,
-        min: PROGRESSION_CONFIG.minIntelLevel,
-        max: PROGRESSION_CONFIG.maxIntelLevel,
-        canInc: remainIq > 0 && val < PROGRESSION_CONFIG.maxIntelLevel,
-        canDec: val > PROGRESSION_CONFIG.minIntelLevel,
-        onDec: () => {
-          if (this.callbacks.onAdjustIntel(member.id, key, -1)) {
-            this.render();
-          }
-        },
-        onInc: () => {
-          if (this.callbacks.onAdjustIntel(member.id, key, 1)) {
-            this.render();
-          }
-        },
-      });
-      intelGrid.append(card);
-    }
-
-    const intelRadarLayout = document.createElement('div');
-    intelRadarLayout.className = 'mgr-radar-layout';
-    const intelRadar = new RadarChart({
-      size: 204,
-      onAdjust: (key, delta) => {
-        if (this.callbacks.onAdjustIntel(member.id, key as IntelKey, delta)) {
-          this.render();
-        }
-      },
-    });
-    const intelAxes: RadarAxis[] = INTEL_KEYS.map((key) => ({
-      key,
-      label: SHORT_INTEL_LABELS[key],
-      value: member.intel[key],
-      min: PROGRESSION_CONFIG.minIntelLevel,
-      max: PROGRESSION_CONFIG.maxIntelLevel,
-    }));
-    intelRadar.update(intelAxes, remainIq);
-    intelRadarLayout.append(intelRadar.element, intelGrid);
-
-    intelSection.append(intelHead, presetRow, intelRadarLayout);
-
-    // IF-THEN 作戦プロンプト（1〜3 枠）
+    // IF-THEN 作戦プロンプト（最大 2 枠）
     const promptSection = document.createElement('section');
     promptSection.className = 'mgr-section';
-
     const promptHead = document.createElement('div');
     promptHead.className = 'mgr-section-head';
     const promptTitle = document.createElement('h3');
     promptTitle.className = 'mgr-section-title';
-    promptTitle.textContent = `IF-THEN 作戦プロンプト（解放 ${member.promptSlots} / ${PROGRESSION_CONFIG.maxPromptSlots} 枠）`;
+    promptTitle.textContent = `作戦プロンプト（${member.promptSlots} / ${PROGRESSION_CONFIG.maxPromptSlots} 枠）`;
     promptHead.append(promptTitle);
 
     const promptList = document.createElement('div');
@@ -861,58 +936,41 @@ export class ManagerPanel {
             this.render();
           },
         );
-
         row.append(tag, condSelect, arrow, actSelect, toggleBtn);
         promptList.append(row);
       } else {
         const lockedRow = document.createElement('div');
         lockedRow.className = 'mgr-prompt-row-locked';
-
         const lockText = document.createElement('span');
         lockText.className = 'mgr-section-sub';
         lockText.textContent = `#${i + 1} 未解放スロット`;
-
-        const isNextUnlock = i === member.promptSlots;
-        const slotCost = PROGRESSION_CONFIG.promptSlotCostsPt[i] ?? 80;
+        const slotCost = costs.promptSlotCr ?? 180;
         const unlockBtn = this.createButton(
-          isNextUnlock ? `枠を解放（${slotCost} 研究PT）` : '前の枠を先に解放',
+          `解放 (${slotCost} CR)`,
           false,
           () => {
             if (this.callbacks.onBuyPromptSlot(member.id)) {
-              this.callbacks.onNotify(
-                `${member.name} の作戦プロンプト枠 #${i + 1} を解放しました`,
-              );
+              this.callbacks.onNotify(`作戦枠 #${i + 1} を解放`);
               this.render();
             }
           },
-          !isNextUnlock || career.researchPts < slotCost,
+          career.credits < slotCost,
         );
         lockedRow.append(lockText, unlockBtn);
         promptList.append(lockedRow);
       }
     }
-
     promptSection.append(promptHead, promptList);
 
-    // 10試合 勝率テストセクション
+    // 10 試合勝率テスト
     const benchSection = document.createElement('section');
     benchSection.className = 'mgr-section';
-
-    const benchHead = document.createElement('div');
-    benchHead.className = 'mgr-section-head';
-    const benchTitle = document.createElement('h3');
-    benchTitle.className = 'mgr-section-title';
-    benchTitle.textContent = '10試合 勝率テスト（キャリア残高不変の純粋検証）';
-    benchHead.append(benchTitle);
-
     const benchBox = document.createElement('div');
     benchBox.className = 'mgr-bench-box';
-
-    const benchBtn = this.createButton('10試合 勝率テストを実行', true, () => {
+    const benchBtn = this.createButton('10試合 勝率テスト', true, () => {
       const report = this.callbacks.onRunBenchmark(10);
       this.setBenchmarkReport(report);
     });
-
     const resultBox = document.createElement('div');
     resultBox.className = 'mgr-bench-result';
     if (this.lastBenchmark) {
@@ -924,18 +982,17 @@ export class ManagerPanel {
       if (this.prevBenchmark) {
         const winDiff = winPct - this.prevBenchmark.winRate * 100;
         const paintDiff = whitePct - this.prevBenchmark.avgWhiteRatio * 100;
-        diffText = ` ／ 前回比 勝率 ${formatSignedDelta(winDiff, '%')}・白塗り ${formatSignedDelta(paintDiff, '%')}`;
+        diffText = ` ／ 前回比 ${formatSignedDelta(winDiff, '%')} / 塗 ${formatSignedDelta(paintDiff, '%')}`;
       }
-      resultBox.textContent = `対象: ${r.leagueName}（${r.matches}戦）｜勝率 ${winPct.toFixed(1)}%（${r.wins}勝 ${r.losses}敗 ${r.draws}分）｜平均塗り 白 ${whitePct.toFixed(1)}% vs 黒 ${blackPct.toFixed(1)}%｜平均KO ${r.avgKOs.toFixed(1)}${diffText}`;
+      resultBox.textContent = `${r.leagueName}: 勝率 ${winPct.toFixed(0)}% (${r.wins}勝${r.losses}敗${r.draws}分) | 平均 白${whitePct.toFixed(1)}% vs 黒${blackPct.toFixed(1)}%${diffText}`;
     } else {
       resultBox.textContent =
-        '現在設定の 8 知性＋プロンプトで 10 試合即テストし、勝率と平均塗り率の変化を確認できます。';
+        '現在の六角形・弾種・作戦で現在リーグ敵と 10 試合即テストします（CR 不変）。';
     }
-
     benchBox.append(benchBtn, resultBox);
-    benchSection.append(benchHead, benchBox);
+    benchSection.append(benchBox);
 
-    this.bodyEl.append(intelSection, promptSection, benchSection);
+    this.bodyEl.append(paramSection, shotSection, promptSection, benchSection);
   }
 
   private createMetaCard(label: string, value: string): HTMLElement {

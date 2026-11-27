@@ -12,8 +12,8 @@ import {
   type StageId,
   WORLD_CONFIG,
 } from './config/constants';
-import type { MemberId } from './core/progression';
-import { GameWorld } from './core/world';
+import type { ContractId, MemberId, ParamKey } from './core/progression';
+import { type ArenaCard, GameWorld } from './core/world';
 import { attachDebugBridge } from './debug/debugBridge';
 import { DioramaRenderer } from './render/dioramaRenderer';
 import { HudController } from './ui/hud';
@@ -89,12 +89,20 @@ function bootstrap(): void {
   let renderEnabled = true;
   let lastAudioFxId = 0;
   let quickDockUserOverride: boolean | null = null;
+  let currentArenaCard: ArenaCard | null = null;
 
   const isDesktopWide = (): boolean => window.innerWidth >= 900;
   const resolveDockOpen = (mode: ControlMode): boolean =>
     quickDockUserOverride !== null
       ? quickDockUserOverride
       : isDesktopWide() && mode === 'spectate';
+
+  const getOrCreateArenaCard = (): ArenaCard => {
+    if (!currentArenaCard) {
+      currentArenaCard = world.generateArenaCard();
+    }
+    return currentArenaCard;
+  };
 
   const flushAudioFxCursor = (): void => {
     const evs = world.getRecentFxEvents(lastAudioFxId);
@@ -128,7 +136,7 @@ function bootstrap(): void {
     }
     const res = world.loadSaveData(raw);
     if (!res.ok) {
-      hud.showToast('破損セーブを検出したため破棄しました');
+      hud.showToast('旧版または破損セーブを破棄しました');
       try {
         window.localStorage.removeItem(SAVE_KEY);
       } catch {
@@ -146,7 +154,7 @@ function bootstrap(): void {
     const idle = world.getPendingIdleCredits(Date.now());
     if (idle.credits > 0) {
       hud.showToast(
-        `復元完了：放置収益 +${idle.credits} CR を「育成・リーグ」から回収できます`,
+        `復元完了：放置収益 +${idle.credits} CR を「メニュー」から回収できます`,
       );
     } else {
       hud.showToast('セーブデータを復元しました');
@@ -188,6 +196,7 @@ function bootstrap(): void {
 
   const startRematch = (): void => {
     currentSeed = (currentSeed + 1) >>> 0;
+    world.setCustomRoster(null);
     world.resetMatch(currentSeed, world.getStageId());
     lastAudioFxId = 0;
     world.start();
@@ -206,8 +215,8 @@ function bootstrap(): void {
     syncVisuals();
   };
 
-  const runQuickMatch = (count = 1) => {
-    const summary = world.simulateQuickMatches(count);
+  const runQuickMatch = (count = 1, contracts: readonly ContractId[] = []) => {
+    const summary = world.simulateQuickMatches(count, contracts);
     managerPanel.setQuickMatchSummary(summary);
     syncVisuals();
     return summary;
@@ -233,8 +242,8 @@ function bootstrap(): void {
         world.start();
         syncVisuals();
       },
-      onOpenManager: () => {
-        openManager();
+      onOpenManager: (tab) => {
+        openManager(tab);
       },
       onSelectStage: (stageId) => {
         applyStage(stageId, false);
@@ -296,6 +305,15 @@ function bootstrap(): void {
       onRematch: () => {
         startRematch();
       },
+      onFastFinishArena: () => {
+        const rem = world.getMetrics().remainingSec;
+        if (rem > 0) {
+          world.fastForward(rem + 1);
+          flushAudioFxCursor();
+          currentArenaCard = null;
+          syncVisuals();
+        }
+      },
     },
     hasSavedInitial,
   );
@@ -308,49 +326,44 @@ function bootstrap(): void {
       syncVisuals();
       return res;
     },
-    onStartLeagueMatch: (mode) => {
+    onClaimBailout: () => {
+      const added = world.claimBailoutCredits();
+      if (added > 0) syncVisuals();
+      return added;
+    },
+    onStartLeagueMatch: (mode, options) => {
       currentSeed = (currentSeed + 17) >>> 0;
-      world.startLeagueMatch(mode, currentSeed);
+      world.startLeagueMatch(mode, currentSeed, options);
       lastAudioFxId = 0;
       quickDockUserOverride = null;
       syncVisuals();
-      hud.showToast(
-        `${world.getMetrics().leagueName} のリーグ戦を開始しました`,
-      );
+      hud.showToast(`${world.getMetrics().leagueName} のリーグ戦を開始`);
     },
-    onQuickMatch: (count) => runQuickMatch(count),
-    onAdjustStat: (memberId, key, delta) => {
-      const ok = world.adjustStat(memberId, key, delta);
+    onQuickMatch: (count, contracts) => runQuickMatch(count, contracts),
+    getArenaCard: () => getOrCreateArenaCard(),
+    onDrawArenaCard: () => {
+      currentArenaCard = world.generateArenaCard();
+      return currentArenaCard;
+    },
+    onStartArenaBet: (card, side, betCredits) => {
+      const ok = world.startArenaBetMatch(card, side, betCredits);
+      if (ok) {
+        currentArenaCard = null;
+        lastAudioFxId = 0;
+        syncVisuals();
+        hud.showToast(
+          `AI賭場スタート：${side === 'white' ? '白' : '黒'}へ ${betCredits} CR ベット`,
+        );
+      }
+      return ok;
+    },
+    onAdjustParam: (memberId, key, delta) => {
+      const ok = world.adjustParam(memberId, key, delta);
       if (ok) syncVisuals();
       return ok;
     },
-    onResetStats: (memberId) => {
-      const ok = world.resetStats(memberId);
-      if (ok) syncVisuals();
-      return ok;
-    },
-    onBuyStatCap: (memberId) => {
-      const ok = world.buyStatCap(memberId);
-      if (ok) syncVisuals();
-      return ok;
-    },
-    onUpgradeGear: (memberId, slot) => {
-      const ok = world.upgradeGear(memberId, slot);
-      if (ok) syncVisuals();
-      return ok;
-    },
-    onSelectShotPattern: (memberId, pattern) => {
-      const ok = world.setShotPattern(memberId, pattern);
-      if (ok) syncVisuals();
-      return ok;
-    },
-    onAdjustIntel: (memberId, key, delta) => {
-      const ok = world.adjustIntel(memberId, key, delta);
-      if (ok) syncVisuals();
-      return ok;
-    },
-    onResetIntel: (memberId) => {
-      const ok = world.resetIntel(memberId);
+    onResetParams: (memberId) => {
+      const ok = world.resetParams(memberId);
       if (ok) syncVisuals();
       return ok;
     },
@@ -359,8 +372,13 @@ function bootstrap(): void {
       if (ok) syncVisuals();
       return ok;
     },
-    onBuyIqCap: (memberId) => {
-      const ok = world.buyIqCap(memberId);
+    onBuyPointsCap: (memberId) => {
+      const ok = world.buyPointsCap(memberId);
+      if (ok) syncVisuals();
+      return ok;
+    },
+    onSelectShotPattern: (memberId, pattern) => {
+      const ok = world.setShotPattern(memberId, pattern);
       if (ok) syncVisuals();
       return ok;
     },
@@ -404,23 +422,13 @@ function bootstrap(): void {
 
   const quickDock = new QuickTuneDock(hud.getDockContainer(), {
     getCareer: () => world.getCareer(),
-    onAdjustStat: (memberId, key, delta) => {
-      const ok = world.adjustStat(memberId, key, delta);
+    onAdjustParam: (memberId, key, delta) => {
+      const ok = world.adjustParam(memberId, key, delta);
       if (ok) syncVisuals();
       return ok;
     },
-    onResetStats: (memberId) => {
-      const ok = world.resetStats(memberId);
-      if (ok) syncVisuals();
-      return ok;
-    },
-    onAdjustIntel: (memberId, key, delta) => {
-      const ok = world.adjustIntel(memberId, key, delta);
-      if (ok) syncVisuals();
-      return ok;
-    },
-    onResetIntel: (memberId) => {
-      const ok = world.resetIntel(memberId);
+    onResetParams: (memberId) => {
+      const ok = world.resetParams(memberId);
       if (ok) syncVisuals();
       return ok;
     },
@@ -475,9 +483,11 @@ function bootstrap(): void {
     input.setTouchVisible(allowTouch);
     const dockOpen = resolveDockOpen(metrics.controlMode);
     const dockSceneVisible =
-      metrics.sceneState === 'playing' && !managerPanel.isOpen();
+      metrics.sceneState === 'playing' &&
+      metrics.matchKind !== 'arena' &&
+      !managerPanel.isOpen();
     quickDock.setState(dockOpen, dockSceneVisible);
-    hud.setQuickDockOpen(dockOpen);
+    hud.setQuickDockOpen(dockOpen && metrics.matchKind !== 'arena');
     hud.setSoundEnabled(world.soundEnabled);
     renderer.sync(world);
     hud.update(metrics, world.getCommentary(), computeGoalRelAngleRad(metrics));
@@ -514,19 +524,33 @@ function bootstrap(): void {
       if (ok) syncVisuals();
       return ok;
     },
+    onAdjustParam: (memberId: MemberId, key: ParamKey, delta: number) => {
+      const ok = world.adjustParam(memberId, key, delta);
+      if (ok) syncVisuals();
+      return ok;
+    },
     onSetQuickDockOpen: (open: boolean) => {
       quickDockUserOverride = open;
       syncVisuals();
     },
+    onGetArenaCard: () => getOrCreateArenaCard(),
+    onStartArenaBet: (card, side, betCredits) => {
+      const ok = world.startArenaBetMatch(card, side, betCredits);
+      if (ok) {
+        currentArenaCard = null;
+        lastAudioFxId = 0;
+        syncVisuals();
+      }
+      return ok;
+    },
     onOpenManager: openManager,
     onCloseManager: closeManager,
     onRunBenchmark: runBenchmark,
-    onQuickMatch: runQuickMatch,
+    onQuickMatch: (count = 1) => runQuickMatch(count),
     onSave: saveToStorage,
     onLoadSaved: loadFromStorage,
   });
 
-  // 非オートスタート起動時に保存済みデータがあれば放置収益案内を表示
   if (!opts.autostart && hasSavedInitial) {
     hud.showToast(
       '保存データがあります。「続きから」で再開・放置収益回収ができます',
@@ -622,9 +646,10 @@ function bootstrap(): void {
       metrics.sceneState === 'playing' && metrics.controlMode === 'manual',
     );
     const dockOpen = resolveDockOpen(metrics.controlMode);
-    const dockSceneVisible = metrics.sceneState === 'playing';
+    const dockSceneVisible =
+      metrics.sceneState === 'playing' && metrics.matchKind !== 'arena';
     quickDock.setState(dockOpen, dockSceneVisible);
-    hud.setQuickDockOpen(dockOpen);
+    hud.setQuickDockOpen(dockOpen && metrics.matchKind !== 'arena');
     renderer.sync(world);
     hud.update(metrics, world.getCommentary(), computeGoalRelAngleRad(metrics));
     if (renderEnabled) {

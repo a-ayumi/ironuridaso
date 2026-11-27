@@ -29,9 +29,9 @@ async function main() {
     const before = await page.evaluate(() => {
       const g = window.__game;
       g.setRenderEnabled(false);
-      // IQ 再配分・プロンプト編集 + 試合途中 20 秒早送り
-      g.world.applyPreset('w1', 'ambush');
-      g.world.applyPreset('w2', 'center');
+      // 六角形パラメータプリセット＋プロンプト編集 + 試合途中 20 秒早送り
+      g.world.applyPreset('w1', 'turf');
+      g.world.applyPreset('w2', 'sniper');
       g.setShotPattern('w1', 'sniper');
       g.setShotPattern('w2', 'lob');
       g.setSoundEnabled(false);
@@ -105,16 +105,16 @@ async function main() {
       mismatch.push('playerUnit 位置不一致');
     }
     if (
-      JSON.stringify(before.career.members[0].intel) !==
-      JSON.stringify(after.career.members[0].intel)
+      JSON.stringify(before.career.members[0].params) !==
+      JSON.stringify(after.career.members[0].params)
     ) {
-      mismatch.push('W-1 intel 再配分状態が不一致');
+      mismatch.push('W-1 params 再配分状態が不一致');
     }
     if (
-      JSON.stringify(before.career.members[1].intel) !==
-      JSON.stringify(after.career.members[1].intel)
+      JSON.stringify(before.career.members[1].params) !==
+      JSON.stringify(after.career.members[1].params)
     ) {
-      mismatch.push('W-2 intel 再配分状態が不一致');
+      mismatch.push('W-2 params 再配分状態が不一致');
     }
     if (
       before.career.members[0].shotPattern !==
@@ -124,8 +124,8 @@ async function main() {
     ) {
       mismatch.push('shotPattern 復元状態が不一致');
     }
-    if (before.rawJson.includes('"version":5') === false) {
-      mismatch.push('SaveSchema version が 5 ではありません');
+    if (before.rawJson.includes('"version":6') === false) {
+      mismatch.push('SaveSchema version が 6 ではありません');
     }
     if (
       JSON.stringify(before.career.members[0].prompts[0]) !==
@@ -134,51 +134,51 @@ async function main() {
       mismatch.push('W-1 プロンプト編集状態が不一致');
     }
 
-    // 1. v4 改ざんデータ: IQ ポイント上限超過の拒否
+    // 1. v6 改ざんデータ: 六角形ポイント上限超過の拒否
     const parsedValid = JSON.parse(before.rawJson);
-    const iqOverflow = structuredClone(parsedValid);
-    iqOverflow.career.members[0].intel.clusterScan = 10;
-    iqOverflow.career.members[0].intel.highGroundFocus = 10;
-    iqOverflow.career.members[0].intel.flankStealth = 10;
+    const paramOverflow = structuredClone(parsedValid);
+    paramOverflow.career.members[0].params.paint = 10;
+    paramOverflow.career.members[0].params.aim = 10;
+    paramOverflow.career.members[0].params.mobility = 10;
     await page.evaluate(
       ({ key, payload }) => {
         window.localStorage.setItem(key, JSON.stringify(payload));
       },
-      { key: SAVE_KEY, payload: iqOverflow },
+      { key: SAVE_KEY, payload: paramOverflow },
     );
     await page.reload();
     await page.waitForFunction(() => Boolean(window.__game), null, {
       timeout: 30000,
     });
-    const iqCheck = await page.evaluate(() => window.__game.loadSaved());
-    if (iqCheck.ok) {
-      mismatch.push('IQ ポイント上限超過データが誤って受理されました');
+    const paramCheck = await page.evaluate(() => window.__game.loadSaved());
+    if (paramCheck.ok) {
+      mismatch.push('六角形ポイント上限超過データが誤って受理されました');
     }
 
-    // 2. v4 改ざんデータ: 基礎能力ポイント上限超過の拒否
-    const statOverflow = structuredClone(parsedValid);
-    statOverflow.career.members[0].stats.paintPower = 10;
-    statOverflow.career.members[0].stats.combat = 10;
+    // 2. v6 改ざんデータ: AI賭場勝利数 > 試合数 拒否
+    const arenaTamper = structuredClone(parsedValid);
+    arenaTamper.career.arenaMatches = 1;
+    arenaTamper.career.arenaWins = 5;
     await page.evaluate(
       ({ key, payload }) => {
         window.localStorage.setItem(key, JSON.stringify(payload));
       },
-      { key: SAVE_KEY, payload: statOverflow },
+      { key: SAVE_KEY, payload: arenaTamper },
     );
     await page.reload();
     await page.waitForFunction(() => Boolean(window.__game), null, {
       timeout: 30000,
     });
-    const statCheck = await page.evaluate(() => window.__game.loadSaved());
-    if (statCheck.ok) {
-      mismatch.push('基礎能力ポイント上限超過データが誤って受理されました');
+    const arenaCheck = await page.evaluate(() => window.__game.loadSaved());
+    if (arenaCheck.ok) {
+      mismatch.push('AI賭場勝利数矛盾データが誤って受理されました');
     }
 
-    // 3. 旧バージョン (v3) セーブ拒否
+    // 3. 旧バージョン (v5) セーブ拒否
     await page.evaluate((key) => {
       window.localStorage.setItem(
         key,
-        JSON.stringify({ version: 3, stageId: 'large', seed: 42 }),
+        JSON.stringify({ version: 5, stageId: 'large', seed: 42 }),
       );
     }, SAVE_KEY);
     await page.reload();
@@ -187,7 +187,7 @@ async function main() {
     });
     const legacyCheck = await page.evaluate(() => window.__game.loadSaved());
     if (legacyCheck.ok) {
-      mismatch.push('旧バージョン(v3)セーブデータが誤って受理されました');
+      mismatch.push('旧バージョン(v5)セーブデータが誤って受理されました');
     }
 
     // 4. 構文破損 JSON 拒否
@@ -215,7 +215,7 @@ async function main() {
       process.exitCode = 1;
     } else {
       console.log(
-        `[verify:save] 成功: v5(large) IQ/ショット再配分・プロンプト・盤面復元一致 (elapsed=${after.state.elapsedSec}s, white=${after.state.whiteCount}, black=${after.state.blackCount}) および上限超過・旧v3・破損JSON拒否を確認`,
+        `[verify:save] 成功: v6(large) 六角形/ショット再配分・プロンプト・盤面復元一致 (elapsed=${after.state.elapsedSec}s, white=${after.state.whiteCount}, black=${after.state.blackCount}) および上限超過・賭場不整合・旧v5・破損JSON拒否を確認`,
       );
     }
   } finally {

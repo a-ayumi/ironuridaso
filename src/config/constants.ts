@@ -231,35 +231,25 @@ export const BATTLE_CONFIG = {
 } as const;
 
 /**
- * 育成・細分化知性・ギア・リーグ・放置収益の定数一元管理。
+ * 六角形パラメータ育成・縛り・リーグ・放置収益・救済補給の定数一元管理。
  */
 export const PROGRESSION_CONFIG = {
-  minStatLevel: 1,
-  maxStatLevel: 10,
-  minIntelLevel: 0,
-  maxIntelLevel: 10,
-  minGearLevel: 1,
-  maxGearLevel: 10,
-  initialStatCap: 10,
-  maxStatCap: 40,
-  statCapStep: 2,
-  initialIqCap: 16,
-  maxIqCap: 80,
-  iqCapStep: 4,
+  minParamLevel: 0,
+  maxParamLevel: 10,
+  initialPointsCap: 6,
+  maxPointsCap: 60,
+  pointsCapStep: 3,
   initialPromptSlots: 1,
-  maxPromptSlots: 3,
+  maxPromptSlots: 2,
+  promptSlotCostsCr: [0, 180] as readonly number[],
   leagueWinsToPromote: 4,
   maxIdleSeconds: 28_800,
-  lossRewardRate: 0.35,
-  baseStatCapCostCr: 90,
-  statCapCostScaleCr: 55,
-  baseIqCapCostPt: 25,
-  iqCapCostScalePt: 18,
-  promptSlotCostsPt: [0, 35, 80] as readonly number[],
-  baseGearCostCr: 80,
-  gearCostScaleCr: 65,
+  lossRewardRate: 0.3,
+  basePointsCapCostCr: 80,
+  pointsCapCostScaleCr: 55,
   initialCredits: 120,
-  initialResearchPts: 25,
+  bailoutCredits: 60,
+  bailoutThresholdCr: 30,
 } as const;
 
 /**
@@ -294,4 +284,4 @@ export const PALETTE = {
 } as const;
 
 export const SAVE_KEY = 'ironuridaso_save_v1';
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;

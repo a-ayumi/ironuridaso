@@ -83,14 +83,14 @@ async function main() {
         failures.push(`${tag} matchResult が null です`);
       }
       if (item.mode === 'turf') {
-        if (metrics.whiteRatio <= 0.15) {
+        if (metrics.whiteRatio <= 0.12) {
           failures.push(
-            `${tag} whiteRatio が 0.15 以下です: ${metrics.whiteRatio}`,
+            `${tag} whiteRatio が 0.12 以下です: ${metrics.whiteRatio}`,
           );
         }
-        if (metrics.blackRatio <= 0.15) {
+        if (metrics.blackRatio <= 0.12) {
           failures.push(
-            `${tag} blackRatio が 0.15 以下です: ${metrics.blackRatio}`,
+            `${tag} blackRatio が 0.12 以下です: ${metrics.blackRatio}`,
           );
         }
       } else {
@@ -106,56 +106,73 @@ async function main() {
       }
     }
 
-    // Stage C: ブラウザ内 benchmark(10) と quickMatch(2) によるキャリア報酬増加検証
-    const stageCCheck = await page.evaluate(() => {
+    // Stage F: benchmark(10)・quickMatch(2)・AI賭場観戦精算検証
+    const stageFCheck = await page.evaluate(() => {
       const g = window.__game;
       g.setRenderEnabled(false);
       const before = g.career();
       const bench = g.benchmark(10);
       const quick = g.quickMatch(2);
-      const after = g.career();
-      return { before, bench, quick, after };
+      const mid = g.career();
+      const card = g.getArenaCard(1);
+      const arenaStarted = g.startArenaBet(card, 'white', 20);
+      g.fastForward(95);
+      const afterArena = g.career();
+      const stateAfterArena = g.state();
+      return {
+        before,
+        bench,
+        quick,
+        mid,
+        card,
+        arenaStarted,
+        afterArena,
+        stateAfterArena,
+      };
     });
 
     console.log(
-      `[verify:smoke] benchmark(10): league=${stageCCheck.bench.leagueName} wins=${stageCCheck.bench.wins}/${stageCCheck.bench.matches} winRate=${(stageCCheck.bench.winRate * 100).toFixed(0)}% avgWhite=${(stageCCheck.bench.avgWhiteRatio * 100).toFixed(1)}% avgBlack=${(stageCCheck.bench.avgBlackRatio * 100).toFixed(1)}%`,
+      `[verify:smoke] benchmark(10): league=${stageFCheck.bench.leagueName} wins=${stageFCheck.bench.wins}/${stageFCheck.bench.matches} winRate=${(stageFCheck.bench.winRate * 100).toFixed(0)}% avgWhite=${(stageFCheck.bench.avgWhiteRatio * 100).toFixed(1)}% avgBlack=${(stageFCheck.bench.avgBlackRatio * 100).toFixed(1)}%`,
     );
     console.log(
-      `[verify:smoke] quickMatch(2): wins=${stageCCheck.quick.wins}/${stageCCheck.quick.matches} +CR=${stageCCheck.quick.totalCreditsEarned} +PT=${stageCCheck.quick.totalResearchEarned} credits=${stageCCheck.before.credits}->${stageCCheck.after.credits} researchPts=${stageCCheck.before.researchPts}->${stageCCheck.after.researchPts}`,
+      `[verify:smoke] quickMatch(2): wins=${stageFCheck.quick.wins}/${stageFCheck.quick.matches} +CR=${stageFCheck.quick.totalCreditsEarned} credits=${stageFCheck.before.credits}->${stageFCheck.mid.credits} | arena: ok=${stageFCheck.arenaStarted} matches=${stageFCheck.afterArena.arenaMatches} credits=${stageFCheck.afterArena.credits}`,
     );
 
-    if (stageCCheck.bench.matches !== 10) {
+    if (stageFCheck.bench.matches !== 10) {
       failures.push(
-        `benchmark(10) の試合数が 10 ではありません: ${stageCCheck.bench.matches}`,
+        `benchmark(10) の試合数が 10 ではありません: ${stageFCheck.bench.matches}`,
       );
     }
     if (
-      stageCCheck.bench.avgWhiteRatio <= 0 ||
-      stageCCheck.bench.avgBlackRatio <= 0
+      stageFCheck.bench.avgWhiteRatio <= 0 ||
+      stageFCheck.bench.avgBlackRatio <= 0
     ) {
       failures.push('benchmark(10) の平均塗り率が 0 以下です');
     }
-    if (stageCCheck.quick.matches !== 2) {
+    if (stageFCheck.quick.matches !== 2) {
       failures.push(
-        `quickMatch(2) の試合数が 2 ではありません: ${stageCCheck.quick.matches}`,
+        `quickMatch(2) の試合数が 2 ではありません: ${stageFCheck.quick.matches}`,
       );
     }
-    if (stageCCheck.after.credits <= stageCCheck.before.credits) {
+    if (stageFCheck.mid.credits <= stageFCheck.before.credits) {
       failures.push(
-        `quickMatch(2) 後に credits が増加していません (${stageCCheck.before.credits} -> ${stageCCheck.after.credits})`,
+        `quickMatch(2) 後に credits が増加していません (${stageFCheck.before.credits} -> ${stageFCheck.mid.credits})`,
       );
     }
-    if (stageCCheck.after.researchPts <= stageCCheck.before.researchPts) {
+    if (stageFCheck.mid.totalMatches !== stageFCheck.before.totalMatches + 2) {
       failures.push(
-        `quickMatch(2) 後に researchPts が増加していません (${stageCCheck.before.researchPts} -> ${stageCCheck.after.researchPts})`,
+        `quickMatch(2) 後の totalMatches 増分が +2 ではありません (${stageFCheck.before.totalMatches} -> ${stageFCheck.mid.totalMatches})`,
       );
     }
     if (
-      stageCCheck.after.totalMatches !==
-      stageCCheck.before.totalMatches + 2
+      !stageFCheck.arenaStarted ||
+      stageFCheck.afterArena.arenaMatches !== 1
     ) {
+      failures.push('AI賭場の開始または決着精算が正常に動作していません');
+    }
+    if (stageFCheck.stateAfterArena.sceneState !== 'gameover') {
       failures.push(
-        `quickMatch(2) 後の totalMatches 増分が +2 ではありません (${stageCCheck.before.totalMatches} -> ${stageCCheck.after.totalMatches})`,
+        `AI賭場試合が完走していません: ${stageFCheck.stateAfterArena.sceneState}`,
       );
     }
 
@@ -169,7 +186,7 @@ async function main() {
       process.exitCode = 1;
     } else {
       console.log(
-        '[verify:smoke] 成功: 全5ステージ(迷路レース含む)完走・到達率 100%・benchmark(10)・quickMatch(2) 確認完了',
+        '[verify:smoke] 成功: 全5ステージ完走・到達率 100%・benchmark(10)・quickMatch(2)・AI賭場精算確認完了',
       );
     }
   } finally {

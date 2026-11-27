@@ -4,9 +4,11 @@ import type {
   ShotPatternId,
   SimSpeed,
   StageId,
+  TeamId,
 } from '../config/constants';
-import type { CareerState, MemberId } from '../core/progression';
+import type { CareerState, MemberId, ParamKey } from '../core/progression';
 import type {
+  ArenaCard,
   BenchmarkReport,
   GameWorld,
   QuickMatchSummary,
@@ -30,7 +32,10 @@ export interface GameDebugBridge {
   setStage: (stageId: StageId) => void;
   setSoundEnabled: (enabled: boolean) => void;
   setShotPattern: (memberId: MemberId, pattern: ShotPatternId) => boolean;
+  adjustParam: (memberId: MemberId, key: ParamKey, delta: number) => boolean;
   setQuickDockOpen: (open: boolean) => void;
+  getArenaCard: () => ArenaCard;
+  startArenaBet: (card: ArenaCard, side: TeamId, betCredits: number) => boolean;
   getCameraMode: () => 'tps' | 'overview';
   openManager: (tab?: ManagerTab) => void;
   closeManager: () => void;
@@ -59,7 +64,14 @@ export interface DebugBridgeDeps {
   onSetStage: (stageId: StageId) => void;
   onSetSoundEnabled: (enabled: boolean) => void;
   onSetShotPattern: (memberId: MemberId, pattern: ShotPatternId) => boolean;
+  onAdjustParam: (memberId: MemberId, key: ParamKey, delta: number) => boolean;
   onSetQuickDockOpen: (open: boolean) => void;
+  onGetArenaCard: () => ArenaCard;
+  onStartArenaBet: (
+    card: ArenaCard,
+    side: TeamId,
+    betCredits: number,
+  ) => boolean;
   onOpenManager: (tab?: ManagerTab) => void;
   onCloseManager: () => void;
   onRunBenchmark: (matches?: number) => BenchmarkReport;
@@ -69,7 +81,7 @@ export interface DebugBridgeDeps {
 }
 
 /**
- * Playwright ハーネス（verify:smoke / verify:save / verify:capture）から利用する統一デバッグ入口。
+ * Playwright ハーネスから利用する統一デバッグ入口。
  */
 export function attachDebugBridge(deps: DebugBridgeDeps): GameDebugBridge {
   const bridge: GameDebugBridge = {
@@ -113,9 +125,14 @@ export function attachDebugBridge(deps: DebugBridgeDeps): GameDebugBridge {
     },
     setShotPattern: (memberId: MemberId, pattern: ShotPatternId) =>
       deps.onSetShotPattern(memberId, pattern),
+    adjustParam: (memberId: MemberId, key: ParamKey, delta: number) =>
+      deps.onAdjustParam(memberId, key, delta),
     setQuickDockOpen: (open: boolean) => {
       deps.onSetQuickDockOpen(open);
     },
+    getArenaCard: () => deps.onGetArenaCard(),
+    startArenaBet: (card: ArenaCard, side: TeamId, betCredits: number) =>
+      deps.onStartArenaBet(card, side, betCredits),
     getCameraMode: () => deps.renderer.getActiveCameraMode(),
     openManager: (tab?: ManagerTab) => {
       deps.onOpenManager(tab);

@@ -76,7 +76,9 @@ flowchart LR
   m_src_render_dioramaRenderer_ts --> m_src_core_arenaMap_ts
   m_src_render_dioramaRenderer_ts --> m_src_core_world_ts
   m_src_ui_hud_ts --> m_src_config_constants_ts
+  m_src_ui_hud_ts --> m_src_core_progression_ts
   m_src_ui_hud_ts --> m_src_core_world_ts
+  m_src_ui_hud_ts --> m_src_ui_managerPanel_ts
   m_src_ui_inputController_ts --> m_src_core_battleAi_ts
   m_src_ui_managerPanel_ts --> m_src_config_constants_ts
   m_src_ui_managerPanel_ts --> m_src_core_progression_ts

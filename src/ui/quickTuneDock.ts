@@ -6,36 +6,26 @@ import {
 } from '../config/constants';
 import {
   type CareerState,
-  getUsedIqPoints,
-  getUsedStatPoints,
-  INTEL_KEYS,
-  type IntelKey,
-  type IntelPresetId,
+  getUsedParamPoints,
   type MemberBuild,
   type MemberId,
+  PARAM_KEYS,
+  type ParamKey,
+  PRESET_IDS,
+  PRESET_LABELS,
   PROMPT_ACTION_LABELS,
   PROMPT_CONDITION_LABELS,
+  type PresetId,
   type PromptRule,
-  STAT_KEYS,
-  type StatKey,
 } from '../core/progression';
 import type { ManagerTab } from './managerPanel';
-import {
-  type RadarAxis,
-  RadarChart,
-  SHORT_INTEL_LABELS,
-  SHORT_STAT_LABELS,
-} from './radarChart';
-
-type ChartKind = 'stats' | 'intel';
+import { type RadarAxis, RadarChart, SHORT_PARAM_LABELS } from './radarChart';
 
 export interface QuickTuneDockCallbacks {
   getCareer: () => CareerState;
-  onAdjustStat: (memberId: MemberId, key: StatKey, delta: number) => boolean;
-  onResetStats: (memberId: MemberId) => boolean;
-  onAdjustIntel: (memberId: MemberId, key: IntelKey, delta: number) => boolean;
-  onResetIntel: (memberId: MemberId) => boolean;
-  onApplyPreset: (memberId: MemberId, preset: IntelPresetId) => boolean;
+  onAdjustParam: (memberId: MemberId, key: ParamKey, delta: number) => boolean;
+  onResetParams: (memberId: MemberId) => boolean;
+  onApplyPreset: (memberId: MemberId, preset: PresetId) => boolean;
   onSelectShotPattern: (memberId: MemberId, pattern: ShotPatternId) => boolean;
   onUpdatePrompt: (
     memberId: MemberId,
@@ -54,36 +44,29 @@ const SHORT_SHOT_LABELS: Record<ShotPatternId, string> = {
   lob: '曲射',
 };
 
-const PRESET_SHORT_BUTTONS: ReadonlyArray<{
-  readonly id: IntelPresetId;
-  readonly label: string;
-}> = [
-  { id: 'balanced', label: '均衡' },
-  { id: 'turf', label: '塗' },
-  { id: 'ambush', label: '潜' },
-  { id: 'center', label: '中' },
-];
+interface ParamButtonCell {
+  readonly valEl: HTMLElement;
+  readonly decBtn: HTMLButtonElement;
+  readonly incBtn: HTMLButtonElement;
+}
 
 /**
- * バトル画面の右側空きスペース（モバイル時は開閉オーバーレイ）に配置する
- * ドラッグ伸縮多角形レーダー＋玉の出かた即時切替ドック。
+ * バトル画面右側に配置する一本化六角形調整ドック。
+ * ドラッグ伸縮可能な六角形チャート＋6項目上げ下げボタン＋5種弾＋作戦ON/OFFをコンパクトに収める。
  */
 export class QuickTuneDock {
   private readonly callbacks: QuickTuneDockCallbacks;
   private readonly root: HTMLElement;
   private readonly remainEl: HTMLElement;
   private readonly memberBtns: Record<MemberId, HTMLButtonElement>;
-  private readonly kindBtns: Record<ChartKind, HTMLButtonElement>;
   private readonly radar: RadarChart;
-  private readonly presetRow: HTMLElement;
+  private readonly paramCells: Record<ParamKey, ParamButtonCell>;
   private readonly shotBtns: Record<ShotPatternId, HTMLButtonElement>;
-  private readonly shotDescEl: HTMLElement;
   private readonly promptRow: HTMLElement;
 
   private openFlag = false;
   private visibleInScene = false;
   private selectedMember: MemberId = 'w1';
-  private chartKind: ChartKind = 'intel';
 
   constructor(container: HTMLElement, callbacks: QuickTuneDockCallbacks) {
     this.callbacks = callbacks;
@@ -92,7 +75,6 @@ export class QuickTuneDock {
     this.root.className = 'quick-dock quick-dock-hidden';
     this.root.setAttribute('aria-label', 'クイック調整ドック');
 
-    // ドック操作が背後の 3D キャンバス入力（PointerLock / 射撃）へ漏れないよう遮断
     const stopPropagation = (e: Event) => e.stopPropagation();
     this.root.addEventListener('pointerdown', stopPropagation);
     this.root.addEventListener('mousedown', stopPropagation);
@@ -103,7 +85,7 @@ export class QuickTuneDock {
     header.className = 'quick-dock-header';
     const title = document.createElement('span');
     title.className = 'quick-dock-title';
-    title.textContent = 'クイック調整';
+    title.textContent = 'ステータス調整';
 
     const headerRight = document.createElement('div');
     headerRight.className = 'quick-dock-header-right';
@@ -118,7 +100,7 @@ export class QuickTuneDock {
     headerRight.append(this.remainEl, closeBtn);
     header.append(title, headerRight);
 
-    // メンバー切替＋4角/8角切替
+    // メンバー切替＋プリセット＋リセット
     const switchRow = document.createElement('div');
     switchRow.className = 'quick-dock-switch-row';
 
@@ -136,80 +118,80 @@ export class QuickTuneDock {
     };
     memberGroup.append(this.memberBtns.w1, this.memberBtns.w2);
 
-    const kindGroup = document.createElement('div');
-    kindGroup.className = 'quick-dock-pill-group';
-    this.kindBtns = {
-      stats: this.createBtn('能力4角', () => {
-        this.chartKind = 'stats';
-        this.render();
+    const presetGroup = document.createElement('div');
+    presetGroup.className = 'quick-dock-pill-group';
+    for (const p of PRESET_IDS) {
+      presetGroup.append(
+        this.createBtn(PRESET_LABELS[p], () => {
+          this.callbacks.onApplyPreset(this.selectedMember, p);
+        }),
+      );
+    }
+    presetGroup.append(
+      this.createBtn('0', () => {
+        this.callbacks.onResetParams(this.selectedMember);
       }),
-      intel: this.createBtn('知性8角', () => {
-        this.chartKind = 'intel';
-        this.render();
-      }),
-    };
-    kindGroup.append(this.kindBtns.stats, this.kindBtns.intel);
-    switchRow.append(memberGroup, kindGroup);
+    );
+    switchRow.append(memberGroup, presetGroup);
 
-    // 多角形レーダーチャート
+    // 六角形レーダーチャート
     this.radar = new RadarChart({
-      size: 214,
+      size: 176,
       onAdjust: (key, delta) => {
-        if (this.chartKind === 'stats') {
-          this.callbacks.onAdjustStat(
-            this.selectedMember,
-            key as StatKey,
-            delta,
-          );
-        } else {
-          this.callbacks.onAdjustIntel(
-            this.selectedMember,
-            key as IntelKey,
-            delta,
-          );
-        }
+        this.callbacks.onAdjustParam(
+          this.selectedMember,
+          key as ParamKey,
+          delta,
+        );
       },
     });
 
-    const radarHint = document.createElement('div');
-    radarHint.className = 'quick-dock-hint';
-    radarHint.textContent = '頂点をドラッグで伸縮（試合中リアルタイム反映）';
+    // 6項目 上げ下げボタン（2列 x 3行）
+    const paramGrid = document.createElement('div');
+    paramGrid.className = 'quick-param-grid';
+    const cellMap = {} as Record<ParamKey, ParamButtonCell>;
 
-    // リセット＆プリセット＆詳細行
-    const toolsRow = document.createElement('div');
-    toolsRow.className = 'quick-dock-tools';
+    for (const key of PARAM_KEYS) {
+      const cell = document.createElement('div');
+      cell.className = 'quick-param-cell';
 
-    const resetBtn = this.createBtn('0リセット', () => {
-      if (this.chartKind === 'stats') {
-        this.callbacks.onResetStats(this.selectedMember);
-      } else {
-        this.callbacks.onResetIntel(this.selectedMember);
-      }
-    });
+      const nameEl = document.createElement('span');
+      nameEl.className = 'quick-param-name';
+      nameEl.textContent = SHORT_PARAM_LABELS[key];
 
-    this.presetRow = document.createElement('div');
-    this.presetRow.className = 'quick-dock-preset-group';
-    for (const p of PRESET_SHORT_BUTTONS) {
-      const pBtn = this.createBtn(p.label, () => {
-        this.callbacks.onApplyPreset(this.selectedMember, p.id);
+      const valEl = document.createElement('span');
+      valEl.className = 'quick-param-val';
+      valEl.textContent = '0';
+
+      const decBtn = this.createBtn('-', () => {
+        this.callbacks.onAdjustParam(this.selectedMember, key, -1);
       });
-      this.presetRow.append(pBtn);
+      decBtn.classList.add('quick-param-step');
+      decBtn.setAttribute('aria-label', `${SHORT_PARAM_LABELS[key]}を下げる`);
+
+      const incBtn = this.createBtn('+', () => {
+        this.callbacks.onAdjustParam(this.selectedMember, key, 1);
+      });
+      incBtn.classList.add('quick-param-step');
+      incBtn.setAttribute('aria-label', `${SHORT_PARAM_LABELS[key]}を上げる`);
+
+      cell.append(nameEl, valEl, decBtn, incBtn);
+      paramGrid.append(cell);
+      cellMap[key] = { valEl, decBtn, incBtn };
     }
-
-    const detailBtn = this.createBtn('詳細', () => {
-      this.callbacks.onOpenManager(
-        this.chartKind === 'stats' ? 'roster' : 'prompt',
-      );
-    });
-
-    toolsRow.append(resetBtn, this.presetRow, detailBtn);
+    this.paramCells = cellMap;
 
     // 玉の出かた（5種ショット無料切替）
     const shotSection = document.createElement('div');
     shotSection.className = 'quick-dock-shot-section';
     const shotHead = document.createElement('div');
     shotHead.className = 'quick-dock-shot-head';
-    shotHead.textContent = '玉の出かた（無料切替）';
+    const shotLabel = document.createElement('span');
+    shotLabel.textContent = '玉の出かた';
+    const detailBtn = this.createBtn('編成メニュー', () => {
+      this.callbacks.onOpenManager('roster');
+    });
+    shotHead.append(shotLabel, detailBtn);
 
     const shotGrid = document.createElement('div');
     shotGrid.className = 'quick-dock-shot-grid';
@@ -218,26 +200,23 @@ export class QuickTuneDock {
       const btn = this.createBtn(SHORT_SHOT_LABELS[id], () => {
         this.callbacks.onSelectShotPattern(this.selectedMember, id);
       });
+      btn.title = SHOT_PATTERNS[id].desc;
       shotBtnMap[id] = btn;
       shotGrid.append(btn);
     }
     this.shotBtns = shotBtnMap;
 
-    this.shotDescEl = document.createElement('div');
-    this.shotDescEl.className = 'quick-dock-shot-desc';
-
     // 作戦プロンプト ON/OFF クイック切替行
     this.promptRow = document.createElement('div');
     this.promptRow.className = 'quick-dock-prompt-row';
 
-    shotSection.append(shotHead, shotGrid, this.shotDescEl, this.promptRow);
+    shotSection.append(shotHead, shotGrid, this.promptRow);
 
     this.root.append(
       header,
       switchRow,
       this.radar.element,
-      radarHint,
-      toolsRow,
+      paramGrid,
       shotSection,
     );
     container.append(this.root);
@@ -285,41 +264,27 @@ export class QuickTuneDock {
       'quick-dock-btn-active',
       this.selectedMember === 'w2',
     );
-    this.kindBtns.stats.classList.toggle(
-      'quick-dock-btn-active',
-      this.chartKind === 'stats',
-    );
-    this.kindBtns.intel.classList.toggle(
-      'quick-dock-btn-active',
-      this.chartKind === 'intel',
-    );
 
-    if (this.chartKind === 'stats') {
-      const used = getUsedStatPoints(member);
-      const remain = Math.max(0, member.statPointsCap - used);
-      this.remainEl.textContent = `残 ${remain}/${member.statPointsCap} pt`;
-      const axes: RadarAxis[] = STAT_KEYS.map((key) => ({
-        key,
-        label: SHORT_STAT_LABELS[key],
-        value: member.stats[key],
-        min: PROGRESSION_CONFIG.minStatLevel,
-        max: PROGRESSION_CONFIG.maxStatLevel,
-      }));
-      this.radar.update(axes, remain);
-      this.presetRow.classList.add('quick-dock-preset-hidden');
-    } else {
-      const used = getUsedIqPoints(member);
-      const remain = Math.max(0, member.iqPointsCap - used);
-      this.remainEl.textContent = `残 ${remain}/${member.iqPointsCap} IQ`;
-      const axes: RadarAxis[] = INTEL_KEYS.map((key) => ({
-        key,
-        label: SHORT_INTEL_LABELS[key],
-        value: member.intel[key],
-        min: PROGRESSION_CONFIG.minIntelLevel,
-        max: PROGRESSION_CONFIG.maxIntelLevel,
-      }));
-      this.radar.update(axes, remain);
-      this.presetRow.classList.remove('quick-dock-preset-hidden');
+    const used = getUsedParamPoints(member);
+    const remain = Math.max(0, member.pointsCap - used);
+    this.remainEl.textContent = `残 ${remain}/${member.pointsCap} pt`;
+
+    const axes: RadarAxis[] = PARAM_KEYS.map((key) => ({
+      key,
+      label: SHORT_PARAM_LABELS[key],
+      value: member.params[key],
+      min: PROGRESSION_CONFIG.minParamLevel,
+      max: PROGRESSION_CONFIG.maxParamLevel,
+    }));
+    this.radar.update(axes, remain);
+
+    for (const key of PARAM_KEYS) {
+      const val = member.params[key];
+      const cell = this.paramCells[key];
+      cell.valEl.textContent = String(val);
+      cell.decBtn.disabled = val <= PROGRESSION_CONFIG.minParamLevel;
+      cell.incBtn.disabled =
+        remain <= 0 || val >= PROGRESSION_CONFIG.maxParamLevel;
     }
 
     for (const id of SHOT_PATTERN_IDS) {
@@ -328,7 +293,6 @@ export class QuickTuneDock {
         member.shotPattern === id,
       );
     }
-    this.shotDescEl.textContent = SHOT_PATTERNS[member.shotPattern].desc;
 
     this.promptRow.replaceChildren();
     const promptTag = document.createElement('span');

@@ -7,54 +7,37 @@ import {
 
 export type MemberId = 'w1' | 'w2';
 
-export type StatKey = 'paintPower' | 'mobility' | 'inkEfficiency' | 'combat';
-
 /**
- * 基礎能力 4 項目（各 1〜10、statPointsCap 内で無料再配分可）。
+ * 六角形 6 パラメータ（各 0〜10、pointsCap 内で無料再配分可）。
+ * 育成要素と AI 知性を 1 枚の六角形へ統合。
  */
-export interface AgentStats {
-  paintPower: number;
+export type ParamKey =
+  | 'paint'
+  | 'aim'
+  | 'mobility'
+  | 'ink'
+  | 'tactics'
+  | 'teamwork';
+
+export interface HexParams {
+  paint: number;
+  aim: number;
   mobility: number;
-  inkEfficiency: number;
-  combat: number;
+  ink: number;
+  tactics: number;
+  teamwork: number;
 }
 
-export type IntelKey =
-  | 'clusterScan'
-  | 'highGroundFocus'
-  | 'flankStealth'
-  | 'inkDiscipline'
-  | 'aimLead'
-  | 'retreatSense'
-  | 'teamSpread'
-  | 'endgameRush';
+export type PresetId = 'balanced' | 'turf' | 'rush' | 'sniper';
 
-/**
- * 細分化 8 知性パラメータ（各 0〜10、iqPointsCap 内で無料再配分可）。
- */
-export interface IntelParams {
-  clusterScan: number;
-  highGroundFocus: number;
-  flankStealth: number;
-  inkDiscipline: number;
-  aimLead: number;
-  retreatSense: number;
-  teamSpread: number;
-  endgameRush: number;
-}
+export type ContractId = 'cap_half' | 'ink_heavy' | 'enemy_boost';
 
-export type IntelPresetId = 'balanced' | 'turf' | 'ambush' | 'center';
-
-export type GearSlot = 'mouse' | 'keyboard' | 'headset' | 'monitor';
-
-/**
- * ギア 4 部位（各 1〜10、CR で恒久強化）。
- */
-export interface GearLevels {
-  mouse: number;
-  keyboard: number;
-  headset: number;
-  monitor: number;
+export interface ContractDefinition {
+  readonly id: ContractId;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly bonusMult: number;
+  readonly desc: string;
 }
 
 export type PromptCondition =
@@ -85,22 +68,25 @@ export interface MemberBuild {
   readonly id: MemberId;
   name: string;
   shotPattern: ShotPatternId;
-  statPointsCap: number;
-  stats: AgentStats;
-  iqPointsCap: number;
-  intel: IntelParams;
-  gear: GearLevels;
+  pointsCap: number;
+  params: HexParams;
   promptSlots: number;
   prompts: PromptRule[];
 }
 
 export interface CareerState {
   credits: number;
-  researchPts: number;
   leagueIndex: number;
   leagueWins: number;
   totalMatches: number;
   totalWins: number;
+  currentWinStreak: number;
+  bestWinStreak: number;
+  bestContractMult: number;
+  arenaMatches: number;
+  arenaWins: number;
+  arenaStreak: number;
+  arenaBestStreak: number;
   lastSavedAtMs: number;
   members: [MemberBuild, MemberBuild];
 }
@@ -110,10 +96,9 @@ export interface AgentProfile {
   readonly name: string;
   readonly team: TeamId;
   readonly shotPattern: ShotPatternId;
-  readonly stats: AgentStats;
-  readonly intel: IntelParams;
-  readonly gear: GearLevels;
+  readonly params: HexParams;
   readonly prompts: readonly PromptRule[];
+  readonly inkHeavy?: boolean;
 }
 
 export interface EffectiveUnitParams {
@@ -127,10 +112,8 @@ export interface EffectiveUnitParams {
 }
 
 export interface UpgradeCosts {
-  readonly statCapCr: number | null;
-  readonly iqCapPt: number | null;
-  readonly promptSlotPt: number | null;
-  readonly gearCr: Record<GearSlot, number | null>;
+  readonly pointsCapCr: number | null;
+  readonly promptSlotCr: number | null;
 }
 
 export interface LeagueDefinition {
@@ -142,128 +125,113 @@ export interface LeagueDefinition {
   readonly enemyStyleDesc: string;
   readonly enemyShotPatterns: readonly [ShotPatternId, ShotPatternId];
   readonly winCredits: number;
-  readonly winResearchPts: number;
   readonly idleCrPerMin: number;
-  readonly enemyStatLevel: number;
-  readonly enemyStats?: AgentStats;
-  readonly enemyGearLevel: number;
-  readonly enemyIntel: IntelParams;
+  readonly enemyParams: HexParams;
   readonly enemyPrompts: readonly PromptRule[];
 }
 
-export const STAT_KEYS: readonly StatKey[] = [
-  'paintPower',
+export const PARAM_KEYS: readonly ParamKey[] = [
+  'paint',
+  'aim',
   'mobility',
-  'inkEfficiency',
-  'combat',
+  'ink',
+  'tactics',
+  'teamwork',
 ];
 
-export const STAT_META: Record<
-  StatKey,
+export const PARAM_META: Record<
+  ParamKey,
   { readonly label: string; readonly desc: string }
 > = {
-  paintPower: {
-    label: '塗り出力',
-    desc: '着弾スプラッシュ半径と射程を強化',
+  paint: {
+    label: '塗り',
+    desc: '塗り範囲・射程と広域塗りの探索精度を強化',
+  },
+  aim: {
+    label: '狙い',
+    desc: '命中精度・リード射撃・火力・連射速度を強化',
   },
   mobility: {
-    label: '機動力',
-    desc: '通常移動・潜伏移動の速度を強化',
+    label: '足',
+    desc: '移動速度と自色潜伏による高速移動を強化',
   },
-  inkEfficiency: {
-    label: 'インク効率',
-    desc: '1発あたりのインク消費を軽減',
+  ink: {
+    label: '節約',
+    desc: 'インク消費を軽減しガス欠前の潜伏回復を習得',
   },
-  combat: {
-    label: '戦闘力',
-    desc: '射撃ダメージと連射テンポを強化',
+  tactics: {
+    label: '判断',
+    desc: '迷いの軽減・高台制圧・ピンチ時の退避判断を強化',
+  },
+  teamwork: {
+    label: '連携',
+    desc: '味方と別レーンへの展開・援護・終盤ラッシュを強化',
   },
 };
 
-export const GEAR_SLOTS: readonly GearSlot[] = [
-  'mouse',
-  'keyboard',
-  'headset',
-  'monitor',
+export const PRESET_IDS: readonly PresetId[] = [
+  'balanced',
+  'turf',
+  'rush',
+  'sniper',
 ];
 
-export const GEAR_META: Record<
-  GearSlot,
-  { readonly label: string; readonly desc: string }
-> = {
-  mouse: {
-    label: 'マウス',
-    desc: '火力・連射速度・照準安定を底上げ',
-  },
-  keyboard: {
-    label: 'キーボード',
-    desc: '移動速度・インク消費効率を底上げ',
-  },
-  headset: {
-    label: 'ヘッドセット',
-    desc: '奇襲・退避の判断精度を補助',
-  },
-  monitor: {
-    label: 'モニター',
-    desc: '塗り半径・射程・盤面探索を補助',
-  },
+export const PRESET_LABELS: Record<PresetId, string> = {
+  balanced: '均衡',
+  turf: '塗り',
+  rush: '突撃',
+  sniper: '精密',
 };
 
-export const INTEL_KEYS: readonly IntelKey[] = [
-  'clusterScan',
-  'highGroundFocus',
-  'flankStealth',
-  'inkDiscipline',
-  'aimLead',
-  'retreatSense',
-  'teamSpread',
-  'endgameRush',
+const PRESET_WEIGHTS: Record<PresetId, readonly ParamKey[]> = {
+  balanced: ['paint', 'aim', 'mobility', 'ink', 'tactics', 'teamwork'],
+  turf: ['paint', 'ink', 'mobility', 'teamwork', 'tactics', 'aim'],
+  rush: ['mobility', 'aim', 'tactics', 'ink', 'paint', 'teamwork'],
+  sniper: ['aim', 'tactics', 'ink', 'paint', 'teamwork', 'mobility'],
+};
+
+export const CONTRACT_IDS: readonly ContractId[] = [
+  'cap_half',
+  'ink_heavy',
+  'enemy_boost',
 ];
 
-export const INTEL_META: Record<
-  IntelKey,
-  { readonly label: string; readonly desc: string }
-> = {
-  clusterScan: {
-    label: '密集エリア探索',
-    desc: '未塗装・敵色が密集する 3x3 帯を優先探索',
+export const CONTRACTS: Record<ContractId, ContractDefinition> = {
+  cap_half: {
+    id: 'cap_half',
+    label: '圧縮縛り (-50%)',
+    shortLabel: '圧縮50%',
+    bonusMult: 0.8,
+    desc: '自軍6項目をすべて半減（端数切捨）して出撃',
   },
-  highGroundFocus: {
-    label: '中央高台制圧',
-    desc: '高台（段差上）が敵・中立なら優先奪還',
+  ink_heavy: {
+    id: 'ink_heavy',
+    label: '高燃費縛り (1.5x)',
+    shortLabel: '燃費1.5x',
+    bonusMult: 0.4,
+    desc: '自軍のインク消費量が1.5倍になる',
   },
-  flankStealth: {
-    label: '潜伏移動・裏取り',
-    desc: '自色上の高速潜伏滑走と敵インク回避を徹底',
-  },
-  inkDiscipline: {
-    label: 'インク管理・回復',
-    desc: '残インク低下時に即座に自色潜伏で急速回復',
-  },
-  aimLead: {
-    label: '狙い精度・射撃判断',
-    desc: 'ブレを抑え敵の移動先を読む精密リード射撃',
-  },
-  retreatSense: {
-    label: '引き際・生存判断',
-    desc: '低HPや敵色上の不利局面で素早く潜伏離脱',
-  },
-  teamSpread: {
-    label: '味方分散・カバー',
-    desc: '味方と逆のレーンを担当し重複塗りを防止',
-  },
-  endgameRush: {
-    label: '終盤スパート',
-    desc: '残り20秒から敵色上書きと未塗装塗りを最優先',
+  enemy_boost: {
+    id: 'enemy_boost',
+    label: '強敵モード (+2)',
+    shortLabel: '敵+2',
+    bonusMult: 0.7,
+    desc: '敵チームの全パラメータを+2強化（上限10）',
   },
 };
 
-export const INTEL_PRESET_LABELS: Record<IntelPresetId, string> = {
-  balanced: 'バランス',
-  turf: '塗り特化',
-  ambush: '潜伏奇襲',
-  center: '高台制圧',
-};
+export function calcContractMultiplier(
+  contractIds: readonly ContractId[],
+): number {
+  const seen = new Set<ContractId>();
+  let total = 1.0;
+  for (const id of contractIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    total += CONTRACTS[id].bonusMult;
+  }
+  return Number(total.toFixed(1));
+}
 
 export const PROMPT_CONDITIONS: readonly PromptCondition[] = [
   'endgame_20s',
@@ -305,51 +273,8 @@ export const PROMPT_ACTION_LABELS: Record<PromptAction, string> = {
   split_flank: '味方と逆サイドへ展開して塗る',
 };
 
-const INTEL_PRESET_WEIGHTS: Record<IntelPresetId, readonly IntelKey[]> = {
-  balanced: [
-    'clusterScan',
-    'inkDiscipline',
-    'aimLead',
-    'retreatSense',
-    'teamSpread',
-    'endgameRush',
-    'flankStealth',
-    'highGroundFocus',
-  ],
-  turf: [
-    'clusterScan',
-    'inkDiscipline',
-    'endgameRush',
-    'teamSpread',
-    'flankStealth',
-    'retreatSense',
-    'highGroundFocus',
-    'aimLead',
-  ],
-  ambush: [
-    'flankStealth',
-    'aimLead',
-    'retreatSense',
-    'inkDiscipline',
-    'teamSpread',
-    'clusterScan',
-    'endgameRush',
-    'highGroundFocus',
-  ],
-  center: [
-    'highGroundFocus',
-    'aimLead',
-    'retreatSense',
-    'clusterScan',
-    'inkDiscipline',
-    'endgameRush',
-    'teamSpread',
-    'flankStealth',
-  ],
-};
-
 /**
- * D〜S 5段階リーグ定義（各 4 勝で昇格・全 5 ステージ＆5 種ショット多様化）。
+ * D〜S 5段階リーグ定義（D は合計4ptのへぼ黒豆腐からスタート）。
  */
 export const LEAGUES: readonly LeagueDefinition[] = [
   {
@@ -357,29 +282,18 @@ export const LEAGUES: readonly LeagueDefinition[] = [
     rank: 'D',
     name: 'D ルーキー',
     stageId: 'small',
-    enemyTeamName: 'ルーキー黒隊',
-    enemyStyleDesc: '標準連射を使う入門チーム（陣取り・小 16x16）',
+    enemyTeamName: 'へぼ黒隊',
+    enemyStyleDesc: '狙いが不安定でよくガス欠する見習いチーム（小 16x16）',
     enemyShotPatterns: ['standard', 'standard'],
-    winCredits: 120,
-    winResearchPts: 20,
+    winCredits: 100,
     idleCrPerMin: 6,
-    enemyStatLevel: 2,
-    enemyStats: {
-      paintPower: 1,
-      mobility: 2,
-      inkEfficiency: 1,
-      combat: 2,
-    },
-    enemyGearLevel: 1,
-    enemyIntel: {
-      clusterScan: 1,
-      highGroundFocus: 1,
-      flankStealth: 1,
-      inkDiscipline: 1,
-      aimLead: 2,
-      retreatSense: 1,
-      teamSpread: 1,
-      endgameRush: 1,
+    enemyParams: {
+      paint: 1,
+      aim: 1,
+      mobility: 1,
+      ink: 0,
+      tactics: 1,
+      teamwork: 0,
     },
     enemyPrompts: [],
   },
@@ -388,29 +302,18 @@ export const LEAGUES: readonly LeagueDefinition[] = [
     rank: 'C',
     name: 'C ブロンズ',
     stageId: 'bridge',
-    enemyTeamName: 'ブロンズ塗師団',
-    enemyStyleDesc: '3方向拡散＋標準連射で中央橋を制圧する塗り特化型',
+    enemyTeamName: 'ブリッジ黒隊',
+    enemyStyleDesc: '3方向拡散と標準射撃で橋を塗り広げる中堅チーム（橋 18x18）',
     enemyShotPatterns: ['spread', 'standard'],
-    winCredits: 200,
-    winResearchPts: 32,
+    winCredits: 180,
     idleCrPerMin: 12,
-    enemyStatLevel: 3,
-    enemyStats: {
-      paintPower: 3,
-      mobility: 2,
-      inkEfficiency: 2,
-      combat: 2,
-    },
-    enemyGearLevel: 1,
-    enemyIntel: {
-      clusterScan: 3,
-      highGroundFocus: 1,
-      flankStealth: 1,
-      inkDiscipline: 2,
-      aimLead: 2,
-      retreatSense: 2,
-      teamSpread: 2,
-      endgameRush: 3,
+    enemyParams: {
+      paint: 3,
+      aim: 2,
+      mobility: 3,
+      ink: 2,
+      tactics: 2,
+      teamwork: 2,
     },
     enemyPrompts: [
       { when: 'endgame_20s', action: 'paint_unpainted', enabled: true },
@@ -420,56 +323,47 @@ export const LEAGUES: readonly LeagueDefinition[] = [
     index: 2,
     rank: 'B',
     name: 'B シルバー',
-    stageId: 'maze',
-    enemyTeamName: 'シルバー迷宮走者',
-    enemyStyleDesc: '3点バースト＋拡散で迷路ゴールへ突撃するレース特化型',
-    enemyShotPatterns: ['burst', 'spread'],
-    winCredits: 320,
-    winResearchPts: 48,
-    idleCrPerMin: 22,
-    enemyStatLevel: 5,
-    enemyGearLevel: 4,
-    enemyIntel: {
-      clusterScan: 5,
-      highGroundFocus: 4,
-      flankStealth: 6,
-      inkDiscipline: 5,
-      aimLead: 6,
-      retreatSense: 5,
-      teamSpread: 5,
-      endgameRush: 4,
+    stageId: 'islands',
+    enemyTeamName: 'シャドウ4島隊',
+    enemyStyleDesc:
+      '3点バーストと壁越え曲射で裏取りしてくる実力派（4島 20x20）',
+    enemyShotPatterns: ['burst', 'lob'],
+    winCredits: 300,
+    idleCrPerMin: 20,
+    enemyParams: {
+      paint: 5,
+      aim: 4,
+      mobility: 5,
+      ink: 4,
+      tactics: 4,
+      teamwork: 4,
     },
     enemyPrompts: [
       { when: 'hp_low_40', action: 'retreat_swim', enabled: true },
-      { when: 'enemy_near_4', action: 'ambush_swim', enabled: true },
+      { when: 'endgame_20s', action: 'paint_unpainted', enabled: true },
     ],
   },
   {
     index: 3,
     rank: 'A',
     name: 'A ゴールド',
-    stageId: 'islands',
-    enemyTeamName: 'ゴールド狙撃隊',
-    enemyStyleDesc: '4島高台からロング狙撃と3点バーストで迎撃する陣地型',
-    enemyShotPatterns: ['sniper', 'burst'],
-    winCredits: 480,
-    winResearchPts: 70,
-    idleCrPerMin: 38,
-    enemyStatLevel: 7,
-    enemyGearLevel: 6,
-    enemyIntel: {
-      clusterScan: 7,
-      highGroundFocus: 8,
-      flankStealth: 6,
-      inkDiscipline: 7,
-      aimLead: 7,
-      retreatSense: 7,
-      teamSpread: 7,
-      endgameRush: 7,
+    stageId: 'maze',
+    enemyTeamName: 'ラビリンス黒隊',
+    enemyStyleDesc: '高速潜伏と堅実な判断で迷路を駆け抜ける精鋭（迷路 20x20）',
+    enemyShotPatterns: ['spread', 'burst'],
+    winCredits: 460,
+    idleCrPerMin: 32,
+    enemyParams: {
+      paint: 6,
+      aim: 7,
+      mobility: 8,
+      ink: 6,
+      tactics: 7,
+      teamwork: 6,
     },
     enemyPrompts: [
-      { when: 'center_enemy', action: 'take_center', enabled: true },
-      { when: 'endgame_20s', action: 'paint_unpainted', enabled: true },
+      { when: 'hp_low_40', action: 'retreat_swim', enabled: true },
+      { when: 'enemy_near_4', action: 'focus_enemy', enabled: true },
     ],
   },
   {
@@ -477,106 +371,95 @@ export const LEAGUES: readonly LeagueDefinition[] = [
     rank: 'S',
     name: 'S マスター',
     stageId: 'large',
-    enemyTeamName: 'マスター黒騎士',
-    enemyStyleDesc: '狙撃＋曲射ボムと3枠フル連携プロンプトを駆使する頂点チーム',
+    enemyTeamName: 'アペックス黒隊',
+    enemyStyleDesc: 'ロング狙撃とボム曲射が噛み合う頂点王者チーム（大 24x24）',
     enemyShotPatterns: ['sniper', 'lob'],
-    winCredits: 720,
-    winResearchPts: 100,
-    idleCrPerMin: 65,
-    enemyStatLevel: 8,
-    enemyGearLevel: 7,
-    enemyIntel: {
-      clusterScan: 9,
-      highGroundFocus: 8,
-      flankStealth: 8,
-      inkDiscipline: 9,
-      aimLead: 9,
-      retreatSense: 8,
-      teamSpread: 8,
-      endgameRush: 9,
+    winCredits: 700,
+    idleCrPerMin: 50,
+    enemyParams: {
+      paint: 9,
+      aim: 9,
+      mobility: 8,
+      ink: 8,
+      tactics: 9,
+      teamwork: 9,
     },
     enemyPrompts: [
       { when: 'hp_low_40', action: 'retreat_swim', enabled: true },
-      { when: 'endgame_20s', action: 'paint_unpainted', enabled: true },
-      { when: 'ally_fighting', action: 'cover_ally', enabled: true },
+      { when: 'center_enemy', action: 'take_center', enabled: true },
     ],
   },
 ];
 
 export function getLeagueDefinition(leagueIndex: number): LeagueDefinition {
+  const fallback = LEAGUES[0];
+  if (!fallback) {
+    throw new Error('LEAGUES must not be empty');
+  }
   const clamped = Math.max(
     0,
     Math.min(LEAGUES.length - 1, Math.floor(leagueIndex)),
   );
-  const found = LEAGUES[clamped];
-  if (found) return found;
-  return LEAGUES[0] as LeagueDefinition;
+  return LEAGUES[clamped] ?? fallback;
 }
 
-function createDefaultMember(
-  id: MemberId,
-  name: string,
-  shotPattern: ShotPatternId,
-  primaryCondition: PromptCondition,
-  primaryAction: PromptAction,
-): MemberBuild {
-  return {
-    id,
-    name,
-    shotPattern,
-    statPointsCap: PROGRESSION_CONFIG.initialStatCap,
-    stats: {
-      paintPower: 2,
-      mobility: 2,
-      inkEfficiency: 2,
-      combat: 2,
-    },
-    iqPointsCap: PROGRESSION_CONFIG.initialIqCap,
-    intel: {
-      clusterScan: 2,
-      highGroundFocus: 1,
-      flankStealth: 1,
-      inkDiscipline: 2,
-      aimLead: 2,
-      retreatSense: 1,
-      teamSpread: 1,
-      endgameRush: 2,
-    },
-    gear: {
-      mouse: 1,
-      keyboard: 1,
-      headset: 1,
-      monitor: 1,
-    },
-    promptSlots: PROGRESSION_CONFIG.initialPromptSlots,
-    prompts: [
-      { when: primaryCondition, action: primaryAction, enabled: true },
-      { when: 'hp_low_40', action: 'retreat_swim', enabled: false },
-      { when: 'center_enemy', action: 'take_center', enabled: false },
-    ],
-  };
+export function createDefaultPrompts(): PromptRule[] {
+  return [
+    { when: 'endgame_20s', action: 'paint_unpainted', enabled: true },
+    { when: 'hp_low_40', action: 'retreat_swim', enabled: false },
+  ];
 }
 
 export function createInitialCareer(nowMs: number = Date.now()): CareerState {
-  const safeNow = Number.isFinite(nowMs) && nowMs >= 0 ? Math.floor(nowMs) : 0;
+  const w1: MemberBuild = {
+    id: 'w1',
+    name: 'W-1',
+    shotPattern: 'standard',
+    pointsCap: PROGRESSION_CONFIG.initialPointsCap,
+    params: {
+      paint: 1,
+      aim: 1,
+      mobility: 1,
+      ink: 0,
+      tactics: 1,
+      teamwork: 0,
+    },
+    promptSlots: PROGRESSION_CONFIG.initialPromptSlots,
+    prompts: createDefaultPrompts(),
+  };
+
+  const w2: MemberBuild = {
+    id: 'w2',
+    name: 'W-2',
+    shotPattern: 'standard',
+    pointsCap: PROGRESSION_CONFIG.initialPointsCap,
+    params: {
+      paint: 1,
+      aim: 0,
+      mobility: 1,
+      ink: 1,
+      tactics: 0,
+      teamwork: 1,
+    },
+    promptSlots: PROGRESSION_CONFIG.initialPromptSlots,
+    prompts: createDefaultPrompts(),
+  };
+
   return {
     credits: PROGRESSION_CONFIG.initialCredits,
-    researchPts: PROGRESSION_CONFIG.initialResearchPts,
     leagueIndex: 0,
     leagueWins: 0,
     totalMatches: 0,
     totalWins: 0,
-    lastSavedAtMs: safeNow,
-    members: [
-      createDefaultMember(
-        'w1',
-        'W-1',
-        'standard',
-        'endgame_20s',
-        'paint_unpainted',
-      ),
-      createDefaultMember('w2', 'W-2', 'spread', 'losing_turf', 'split_flank'),
-    ],
+    currentWinStreak: 0,
+    bestWinStreak: 0,
+    bestContractMult: 1.0,
+    arenaMatches: 0,
+    arenaWins: 0,
+    arenaStreak: 0,
+    arenaBestStreak: 0,
+    lastSavedAtMs: nowMs,
+    members: [w1, w2],
   };
 }
 
@@ -585,21 +468,24 @@ export function cloneCareer(career: CareerState): CareerState {
     id: m.id,
     name: m.name,
     shotPattern: m.shotPattern,
-    statPointsCap: m.statPointsCap,
-    stats: { ...m.stats },
-    iqPointsCap: m.iqPointsCap,
-    intel: { ...m.intel },
-    gear: { ...m.gear },
+    pointsCap: m.pointsCap,
+    params: { ...m.params },
     promptSlots: m.promptSlots,
     prompts: m.prompts.map((p) => ({ ...p })),
   });
   return {
     credits: career.credits,
-    researchPts: career.researchPts,
     leagueIndex: career.leagueIndex,
     leagueWins: career.leagueWins,
     totalMatches: career.totalMatches,
     totalWins: career.totalWins,
+    currentWinStreak: career.currentWinStreak,
+    bestWinStreak: career.bestWinStreak,
+    bestContractMult: career.bestContractMult,
+    arenaMatches: career.arenaMatches,
+    arenaWins: career.arenaWins,
+    arenaStreak: career.arenaStreak,
+    arenaBestStreak: career.arenaBestStreak,
     lastSavedAtMs: career.lastSavedAtMs,
     members: [cloneMember(career.members[0]), cloneMember(career.members[1])],
   };
@@ -612,26 +498,9 @@ function findMember(
   return career.members.find((m) => m.id === memberId);
 }
 
-export function getUsedStatPoints(member: MemberBuild): number {
-  return (
-    member.stats.paintPower +
-    member.stats.mobility +
-    member.stats.inkEfficiency +
-    member.stats.combat
-  );
-}
-
-export function getUsedIqPoints(member: MemberBuild): number {
-  return (
-    member.intel.clusterScan +
-    member.intel.highGroundFocus +
-    member.intel.flankStealth +
-    member.intel.inkDiscipline +
-    member.intel.aimLead +
-    member.intel.retreatSense +
-    member.intel.teamSpread +
-    member.intel.endgameRush
-  );
+export function getUsedParamPoints(member: MemberBuild): number {
+  const p = member.params;
+  return p.paint + p.aim + p.mobility + p.ink + p.tactics + p.teamwork;
 }
 
 export function setMemberShotPattern(
@@ -645,102 +514,64 @@ export function setMemberShotPattern(
   return true;
 }
 
-export function adjustMemberStat(
+export function adjustMemberParam(
   career: CareerState,
   memberId: MemberId,
-  key: StatKey,
+  key: ParamKey,
   delta: number,
 ): boolean {
   const member = findMember(career, memberId);
   if (!member || !Number.isInteger(delta) || delta === 0) return false;
-  const nextVal = member.stats[key] + delta;
+  const nextVal = member.params[key] + delta;
   if (
-    nextVal < PROGRESSION_CONFIG.minStatLevel ||
-    nextVal > PROGRESSION_CONFIG.maxStatLevel
+    nextVal < PROGRESSION_CONFIG.minParamLevel ||
+    nextVal > PROGRESSION_CONFIG.maxParamLevel
   ) {
     return false;
   }
-  const used = getUsedStatPoints(member);
-  if (used + delta > member.statPointsCap) {
+  const used = getUsedParamPoints(member);
+  if (used + delta > member.pointsCap) {
     return false;
   }
-  member.stats[key] = nextVal;
+  member.params[key] = nextVal;
   return true;
 }
 
-export function resetMemberStats(
+export function resetMemberParams(
   career: CareerState,
   memberId: MemberId,
 ): boolean {
   const member = findMember(career, memberId);
   if (!member) return false;
-  for (const key of STAT_KEYS) {
-    member.stats[key] = PROGRESSION_CONFIG.minStatLevel;
+  for (const key of PARAM_KEYS) {
+    member.params[key] = PROGRESSION_CONFIG.minParamLevel;
   }
   return true;
 }
 
-export function adjustMemberIntel(
+export function applyParamPreset(
   career: CareerState,
   memberId: MemberId,
-  key: IntelKey,
-  delta: number,
-): boolean {
-  const member = findMember(career, memberId);
-  if (!member || !Number.isInteger(delta) || delta === 0) return false;
-  const nextVal = member.intel[key] + delta;
-  if (
-    nextVal < PROGRESSION_CONFIG.minIntelLevel ||
-    nextVal > PROGRESSION_CONFIG.maxIntelLevel
-  ) {
-    return false;
-  }
-  const used = getUsedIqPoints(member);
-  if (used + delta > member.iqPointsCap) {
-    return false;
-  }
-  member.intel[key] = nextVal;
-  return true;
-}
-
-export function resetMemberIntel(
-  career: CareerState,
-  memberId: MemberId,
+  preset: PresetId,
 ): boolean {
   const member = findMember(career, memberId);
   if (!member) return false;
-  for (const key of INTEL_KEYS) {
-    member.intel[key] = PROGRESSION_CONFIG.minIntelLevel;
-  }
-  return true;
-}
+  resetMemberParams(career, memberId);
 
-/**
- * 現在の iqPointsCap の範囲内で指定プリセットに自動配分する。
- */
-export function applyIntelPreset(
-  career: CareerState,
-  memberId: MemberId,
-  preset: IntelPresetId,
-): boolean {
-  const member = findMember(career, memberId);
-  if (!member) return false;
-  resetMemberIntel(career, memberId);
-
-  const priorityOrder = INTEL_PRESET_WEIGHTS[preset];
-  let remaining = member.iqPointsCap;
+  const priorityOrder = PRESET_WEIGHTS[preset];
+  let remaining = member.pointsCap;
 
   if (preset === 'balanced') {
     let idx = 0;
     while (remaining > 0) {
       const key = priorityOrder[idx % priorityOrder.length];
       if (!key) break;
-      if (member.intel[key] < PROGRESSION_CONFIG.maxIntelLevel) {
-        member.intel[key] += 1;
+      if (member.params[key] < PROGRESSION_CONFIG.maxParamLevel) {
+        member.params[key] += 1;
         remaining -= 1;
       } else if (
-        INTEL_KEYS.every(
-          (k) => member.intel[k] >= PROGRESSION_CONFIG.maxIntelLevel,
+        PARAM_KEYS.every(
+          (k) => member.params[k] >= PROGRESSION_CONFIG.maxParamLevel,
         )
       ) {
         break;
@@ -750,7 +581,7 @@ export function applyIntelPreset(
     return true;
   }
 
-  const weights = [3, 3, 2, 2, 1, 1, 1, 1];
+  const weights = [3, 3, 2, 1, 1, 1];
   let guard = 0;
   while (remaining > 0 && guard < 120) {
     guard += 1;
@@ -760,8 +591,8 @@ export function applyIntelPreset(
       const w = weights[i] ?? 1;
       if (!key) continue;
       for (let step = 0; step < w && remaining > 0; step++) {
-        if (member.intel[key] < PROGRESSION_CONFIG.maxIntelLevel) {
-          member.intel[key] += 1;
+        if (member.params[key] < PROGRESSION_CONFIG.maxParamLevel) {
+          member.params[key] += 1;
           remaining -= 1;
           allocatedInPass = true;
         }
@@ -773,80 +604,36 @@ export function applyIntelPreset(
 }
 
 export function getUpgradeCosts(member: MemberBuild): UpgradeCosts {
-  const statStepsBought = Math.max(
+  const stepsBought = Math.max(
     0,
     Math.floor(
-      (member.statPointsCap - PROGRESSION_CONFIG.initialStatCap) /
-        PROGRESSION_CONFIG.statCapStep,
+      (member.pointsCap - PROGRESSION_CONFIG.initialPointsCap) /
+        PROGRESSION_CONFIG.pointsCapStep,
     ),
   );
-  const statCapCr =
-    member.statPointsCap >= PROGRESSION_CONFIG.maxStatCap
+  const pointsCapCr =
+    member.pointsCap >= PROGRESSION_CONFIG.maxPointsCap
       ? null
-      : PROGRESSION_CONFIG.baseStatCapCostCr +
-        statStepsBought * PROGRESSION_CONFIG.statCapCostScaleCr;
+      : PROGRESSION_CONFIG.basePointsCapCostCr +
+        stepsBought * PROGRESSION_CONFIG.pointsCapCostScaleCr;
 
-  const iqStepsBought = Math.max(
-    0,
-    Math.floor(
-      (member.iqPointsCap - PROGRESSION_CONFIG.initialIqCap) /
-        PROGRESSION_CONFIG.iqCapStep,
-    ),
-  );
-  const iqCapPt =
-    member.iqPointsCap >= PROGRESSION_CONFIG.maxIqCap
-      ? null
-      : PROGRESSION_CONFIG.baseIqCapCostPt +
-        iqStepsBought * PROGRESSION_CONFIG.iqCapCostScalePt;
-
-  const promptSlotPt =
+  const promptSlotCr =
     member.promptSlots >= PROGRESSION_CONFIG.maxPromptSlots
       ? null
-      : (PROGRESSION_CONFIG.promptSlotCostsPt[member.promptSlots] ?? 80);
+      : (PROGRESSION_CONFIG.promptSlotCostsCr[member.promptSlots] ?? 180);
 
-  const calcGear = (level: number): number | null => {
-    if (level >= PROGRESSION_CONFIG.maxGearLevel) return null;
-    return (
-      PROGRESSION_CONFIG.baseGearCostCr +
-      (level - 1) * PROGRESSION_CONFIG.gearCostScaleCr
-    );
-  };
-
-  return {
-    statCapCr,
-    iqCapPt,
-    promptSlotPt,
-    gearCr: {
-      mouse: calcGear(member.gear.mouse),
-      keyboard: calcGear(member.gear.keyboard),
-      headset: calcGear(member.gear.headset),
-      monitor: calcGear(member.gear.monitor),
-    },
-  };
+  return { pointsCapCr, promptSlotCr };
 }
 
-export function buyStatCap(career: CareerState, memberId: MemberId): boolean {
+export function buyPointsCap(career: CareerState, memberId: MemberId): boolean {
   const member = findMember(career, memberId);
   if (!member) return false;
-  const cost = getUpgradeCosts(member).statCapCr;
+  const cost = getUpgradeCosts(member).pointsCapCr;
   if (cost === null || career.credits < cost) return false;
   career.credits -= cost;
-  member.statPointsCap = Math.min(
-    PROGRESSION_CONFIG.maxStatCap,
-    member.statPointsCap + PROGRESSION_CONFIG.statCapStep,
-  );
-  return true;
-}
-
-export function buyIqCap(career: CareerState, memberId: MemberId): boolean {
-  const member = findMember(career, memberId);
-  if (!member) return false;
-  const cost = getUpgradeCosts(member).iqCapPt;
-  if (cost === null || career.researchPts < cost) return false;
-  career.researchPts -= cost;
-  member.iqPointsCap = Math.min(
-    PROGRESSION_CONFIG.maxIqCap,
-    member.iqPointsCap + PROGRESSION_CONFIG.iqCapStep,
+  member.pointsCap = Math.min(
+    PROGRESSION_CONFIG.maxPointsCap,
+    member.pointsCap + PROGRESSION_CONFIG.pointsCapStep,
   );
   return true;
 }
@@ -857,9 +644,9 @@ export function buyPromptSlot(
 ): boolean {
   const member = findMember(career, memberId);
   if (!member) return false;
-  const cost = getUpgradeCosts(member).promptSlotPt;
-  if (cost === null || career.researchPts < cost) return false;
-  career.researchPts -= cost;
+  const cost = getUpgradeCosts(member).promptSlotCr;
+  if (cost === null || career.credits < cost) return false;
+  career.credits -= cost;
   const newSlotIdx = member.promptSlots;
   member.promptSlots = Math.min(
     PROGRESSION_CONFIG.maxPromptSlots,
@@ -869,23 +656,6 @@ export function buyPromptSlot(
   if (rule) {
     rule.enabled = true;
   }
-  return true;
-}
-
-export function upgradeGear(
-  career: CareerState,
-  memberId: MemberId,
-  slot: GearSlot,
-): boolean {
-  const member = findMember(career, memberId);
-  if (!member) return false;
-  const cost = getUpgradeCosts(member).gearCr[slot];
-  if (cost === null || career.credits < cost) return false;
-  career.credits -= cost;
-  member.gear[slot] = Math.min(
-    PROGRESSION_CONFIG.maxGearLevel,
-    member.gear[slot] + 1,
-  );
   return true;
 }
 
@@ -936,24 +706,20 @@ export function calcIdleCredits(
 }
 
 /**
- * 基礎能力（1〜10）とギア（1〜10）から実効バトル補正係数を算出する。
+ * 六角形パラメータ（0〜10）から実効バトル補正係数を算出する。
  */
 export function computeEffectiveParams(
   profile: AgentProfile,
 ): EffectiveUnitParams {
-  const { stats, gear, intel } = profile;
-  const paintRadiusMult =
-    0.95 + stats.paintPower * 0.055 + (gear.monitor - 1) * 0.02;
-  const mobilityMult =
-    0.88 + stats.mobility * 0.048 + (gear.keyboard - 1) * 0.02;
+  const { params } = profile;
+  const paintRadiusMult = 0.8 + params.paint * 0.068;
+  const shotRangeMult = 0.86 + params.paint * 0.032;
+  const mobilityMult = 0.78 + params.mobility * 0.056;
   const inkEfficiencyMult =
-    0.88 + stats.inkEfficiency * 0.06 + (gear.keyboard - 1) * 0.022;
-  const damageMult = 0.88 + stats.combat * 0.055 + (gear.mouse - 1) * 0.025;
-  const fireRateMult = 0.92 + stats.combat * 0.025 + (gear.mouse - 1) * 0.022;
-  const shotRangeMult =
-    0.94 + stats.paintPower * 0.02 + (gear.monitor - 1) * 0.018;
-  const aimNorm = Math.min(1, (intel.aimLead + (gear.mouse - 1) * 0.25) / 10);
-  const aimScatterRad = 0.24 - aimNorm * 0.19;
+    (0.76 + params.ink * 0.068) / (profile.inkHeavy ? 1.5 : 1.0);
+  const damageMult = 0.76 + params.aim * 0.064;
+  const fireRateMult = 0.84 + params.aim * 0.044;
+  const aimScatterRad = Math.max(0.03, 0.36 - params.aim * 0.033);
 
   return {
     paintRadiusMult,
@@ -966,9 +732,6 @@ export function computeEffectiveParams(
   };
 }
 
-/**
- * キャリア状態から白チーム（自チーム 2 体）の実効 AgentProfile を生成する。
- */
 export function buildTeamProfilesFromCareer(
   career: CareerState,
 ): readonly [AgentProfile, AgentProfile] {
@@ -977,9 +740,7 @@ export function buildTeamProfilesFromCareer(
     name: member.name,
     team: 'white',
     shotPattern: member.shotPattern,
-    stats: { ...member.stats },
-    intel: { ...member.intel },
-    gear: { ...member.gear },
+    params: { ...member.params },
     prompts: member.prompts
       .slice(0, member.promptSlots)
       .filter((r) => r.enabled)
@@ -989,16 +750,10 @@ export function buildTeamProfilesFromCareer(
   return [toProfile(career.members[0]), toProfile(career.members[1])];
 }
 
-/**
- * 指定リーグに応じた黒チーム（敵チーム 2 体）の AgentProfile を生成する。
- */
 export function buildLeagueEnemyProfiles(
   leagueIndex: number,
 ): readonly [AgentProfile, AgentProfile] {
   const league = getLeagueDefinition(leagueIndex);
-  const s = league.enemyStatLevel;
-  const g = league.enemyGearLevel;
-
   const makeEnemy = (
     id: string,
     name: string,
@@ -1008,26 +763,63 @@ export function buildLeagueEnemyProfiles(
     name,
     team: 'black',
     shotPattern,
-    stats: league.enemyStats
-      ? { ...league.enemyStats }
-      : {
-          paintPower: s,
-          mobility: s,
-          inkEfficiency: s,
-          combat: s,
-        },
-    intel: { ...league.enemyIntel },
-    gear: {
-      mouse: g,
-      keyboard: g,
-      headset: g,
-      monitor: g,
-    },
+    params: { ...league.enemyParams },
     prompts: league.enemyPrompts.map((p) => ({ ...p })),
   });
 
   return [
     makeEnemy('b1', 'B-1', league.enemyShotPatterns[0]),
     makeEnemy('b2', 'B-2', league.enemyShotPatterns[1]),
+  ];
+}
+
+/**
+ * 縛りコントラクト（cap_half / ink_heavy / enemy_boost）を 4 体ロスターへ適用する。
+ */
+export function applyContractToProfiles(
+  whites: readonly [AgentProfile, AgentProfile],
+  blacks: readonly [AgentProfile, AgentProfile],
+  contractIds: readonly ContractId[],
+): readonly [AgentProfile, AgentProfile, AgentProfile, AgentProfile] {
+  const set = new Set(contractIds);
+  const capHalf = set.has('cap_half');
+  const inkHeavy = set.has('ink_heavy');
+  const enemyBoost = set.has('enemy_boost');
+
+  const transformWhite = (p: AgentProfile): AgentProfile => {
+    const nextParams: HexParams = { ...p.params };
+    if (capHalf) {
+      for (const k of PARAM_KEYS) {
+        nextParams[k] = Math.floor(nextParams[k] / 2);
+      }
+    }
+    return {
+      ...p,
+      params: nextParams,
+      inkHeavy,
+    };
+  };
+
+  const transformBlack = (p: AgentProfile): AgentProfile => {
+    const nextParams: HexParams = { ...p.params };
+    if (enemyBoost) {
+      for (const k of PARAM_KEYS) {
+        nextParams[k] = Math.min(
+          PROGRESSION_CONFIG.maxParamLevel,
+          nextParams[k] + 2,
+        );
+      }
+    }
+    return {
+      ...p,
+      params: nextParams,
+    };
+  };
+
+  return [
+    transformWhite(whites[0]),
+    transformWhite(whites[1]),
+    transformBlack(blacks[0]),
+    transformBlack(blacks[1]),
   ];
 }

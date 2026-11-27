@@ -114,12 +114,17 @@ async function main() {
       }
     }
 
-    // 管理パネル 3 タブ開閉 + 10 試合ベンチマーク
-    for (const tab of ['league', 'roster', 'prompt']) {
+    // 管理パネル 3 タブ開閉 + AI賭場カード + 10 試合ベンチマーク
+    for (const tab of ['league', 'arena', 'roster']) {
       await page.evaluate((t) => {
         window.__game.openManager(t);
       }, tab);
       await waitFrames(page);
+    }
+
+    const arenaCheck = await page.evaluate(() => window.__game.getArenaCard(1));
+    if (!arenaCheck?.cardId) {
+      failures.push('AI賭場カード生成に失敗しました');
     }
 
     const bench = await page.evaluate(() => window.__game.benchmark(10));

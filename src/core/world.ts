@@ -6,9 +6,11 @@ import {
   PROGRESSION_CONFIG,
   type QualityLevel,
   SAVE_VERSION,
+  SHOT_PATTERN_IDS,
   SHOT_PATTERNS,
   type ShotPatternId,
   type SimSpeed,
+  STAGE_IDS,
   STAGE_PRESETS,
   type StageId,
   type TeamId,
@@ -32,33 +34,31 @@ import { canStep, type GridPoint, getCell } from './navGraph';
 import { createRng, type Prng } from './prng';
 import {
   type AgentProfile,
-  adjustMemberIntel,
-  adjustMemberStat,
-  applyIntelPreset,
+  adjustMemberParam,
+  applyContractToProfiles,
+  applyParamPreset,
   buildLeagueEnemyProfiles,
   buildTeamProfilesFromCareer,
-  buyIqCap,
+  buyPointsCap,
   buyPromptSlot,
-  buyStatCap,
   type CareerState,
+  type ContractId,
+  calcContractMultiplier,
   calcIdleCredits,
   cloneCareer,
   computeEffectiveParams,
   createInitialCareer,
   type EffectiveUnitParams,
-  type GearSlot,
   getLeagueDefinition,
-  type IntelKey,
-  type IntelPresetId,
+  type HexParams,
   LEAGUES,
   type MemberId,
+  type ParamKey,
+  type PresetId,
   type PromptRule,
-  resetMemberIntel,
-  resetMemberStats,
-  type StatKey,
+  resetMemberParams,
   setMemberShotPattern,
   setPromptRule,
-  upgradeGear,
 } from './progression';
 import { parseSaveData, type SaveData } from './saveSchema';
 import {
@@ -134,15 +134,44 @@ export interface CommentaryEvent {
 }
 
 export type MatchClearReason = 'turf_score' | 'maze_goal' | 'maze_distance';
+export type MatchKind = 'free' | 'league' | 'arena';
+export type BetOutcome = 'none' | 'win' | 'lose' | 'refund';
+
+export interface ActiveBetInfo {
+  readonly kind: 'league' | 'arena';
+  readonly betCredits: number;
+  readonly side: TeamId;
+  readonly multiplier: number;
+  readonly contracts: readonly ContractId[];
+  readonly cardTitle?: string;
+}
+
+export interface ArenaCard {
+  readonly cardId: number;
+  readonly seed: number;
+  readonly stageId: StageId;
+  readonly title: string;
+  readonly whiteTeamName: string;
+  readonly blackTeamName: string;
+  readonly whiteProfiles: readonly [AgentProfile, AgentProfile];
+  readonly blackProfiles: readonly [AgentProfile, AgentProfile];
+  readonly whiteOdds: number;
+  readonly blackOdds: number;
+  readonly whiteEstWinRate: number;
+}
 
 export interface MatchResult {
   readonly winner: TeamId | 'draw';
   readonly clearReason: MatchClearReason;
   readonly mazeWinnerName: string | null;
+  readonly matchKind: MatchKind;
   readonly whiteRatio: number;
   readonly blackRatio: number;
   readonly rewardCredits: number;
-  readonly rewardPts: number;
+  readonly betCredits: number;
+  readonly betNetCredits: number;
+  readonly betOutcome: BetOutcome;
+  readonly contractMultiplier: number;
   readonly promoted: boolean;
   readonly leagueName: string;
   readonly playerKills: number;
@@ -159,7 +188,6 @@ export interface QuickMatchEntry {
   readonly whiteRatio: number;
   readonly blackRatio: number;
   readonly rewardCredits: number;
-  readonly rewardResearchPts: number;
   readonly promoted: boolean;
   readonly leagueNameAfter: string;
 }
@@ -170,7 +198,6 @@ export interface QuickMatchSummary {
   readonly losses: number;
   readonly draws: number;
   readonly totalCreditsEarned: number;
-  readonly totalResearchEarned: number;
   readonly promotedCount: number;
   readonly currentLeagueIndex: number;
   readonly currentLeagueName: string;
@@ -196,6 +223,8 @@ export interface WorldMetrics {
   readonly seed: number;
   readonly stageId: StageId;
   readonly battleMode: BattleMode;
+  readonly matchKind: MatchKind;
+  readonly activeBet: ActiveBetInfo | null;
   readonly gridWidth: number;
   readonly gridHeight: number;
   readonly matchDurationSec: number;
@@ -219,7 +248,13 @@ export interface WorldMetrics {
   readonly matchCount: number;
   readonly wins: number;
   readonly credits: number;
-  readonly researchPts: number;
+  readonly currentWinStreak: number;
+  readonly bestWinStreak: number;
+  readonly bestContractMult: number;
+  readonly arenaMatches: number;
+  readonly arenaWins: number;
+  readonly arenaStreak: number;
+  readonly arenaBestStreak: number;
   readonly leagueIndex: number;
   readonly leagueName: string;
   readonly leagueWins: number;
@@ -354,6 +389,10 @@ export class GameWorld {
   private lastPlayerHitSec = -10;
   private lastPlayerDamagedSec = -10;
   private quickMatchNonce = 0;
+  private arenaCardNonce = 0;
+  private activeMatchKind: MatchKind = 'free';
+  private activeContracts: ContractId[] = [];
+  private activeBet: ActiveBetInfo | null = null;
 
   private playerInput: UnitCommand = {
     moveX: 0,
@@ -393,6 +432,10 @@ export class GameWorld {
     this.customRoster = null;
     this.totalKOs = 0;
     this.quickMatchNonce = 0;
+    this.arenaCardNonce = 0;
+    this.activeMatchKind = 'free';
+    this.activeContracts = [];
+    this.activeBet = null;
     this.resetMatch(seed, stageId);
   }
 
@@ -499,6 +542,10 @@ export class GameWorld {
   }
 
   setStage(stageId: StageId): void {
+    this.customRoster = null;
+    this.activeMatchKind = 'free';
+    this.activeContracts = [];
+    this.activeBet = null;
     this.resetMatch(this.seed, stageId);
   }
 
@@ -529,10 +576,19 @@ export class GameWorld {
   }
 
   private syncActiveWhiteUnitsFromCareer(): void {
-    if (this.customRoster && this.customRoster.length === 4) {
+    if (this.activeMatchKind === 'arena') {
       return;
     }
-    const whites = buildTeamProfilesFromCareer(this.career);
+    if (this.customRoster && this.activeMatchKind === 'free') {
+      return;
+    }
+    const baseWhites = buildTeamProfilesFromCareer(this.career);
+    const blacks = buildLeagueEnemyProfiles(this.career.leagueIndex);
+    const transformed =
+      this.activeContracts.length > 0
+        ? applyContractToProfiles(baseWhites, blacks, this.activeContracts)
+        : [baseWhites[0], baseWhites[1], blacks[0], blacks[1]];
+    const whites = [transformed[0], transformed[1]];
     for (const profile of whites) {
       const unit = this.units.find((u) => u.id === profile.id);
       if (!unit) continue;
@@ -549,52 +605,30 @@ export class GameWorld {
     return ok;
   }
 
-  adjustStat(memberId: MemberId, key: StatKey, delta: number): boolean {
-    const ok = adjustMemberStat(this.career, memberId, key, delta);
+  adjustParam(memberId: MemberId, key: ParamKey, delta: number): boolean {
+    const ok = adjustMemberParam(this.career, memberId, key, delta);
     if (ok) this.syncActiveWhiteUnitsFromCareer();
     return ok;
   }
 
-  resetStats(memberId: MemberId): boolean {
-    const ok = resetMemberStats(this.career, memberId);
+  resetParams(memberId: MemberId): boolean {
+    const ok = resetMemberParams(this.career, memberId);
     if (ok) this.syncActiveWhiteUnitsFromCareer();
     return ok;
   }
 
-  adjustIntel(memberId: MemberId, key: IntelKey, delta: number): boolean {
-    const ok = adjustMemberIntel(this.career, memberId, key, delta);
+  applyPreset(memberId: MemberId, preset: PresetId): boolean {
+    const ok = applyParamPreset(this.career, memberId, preset);
     if (ok) this.syncActiveWhiteUnitsFromCareer();
     return ok;
   }
 
-  resetIntel(memberId: MemberId): boolean {
-    const ok = resetMemberIntel(this.career, memberId);
-    if (ok) this.syncActiveWhiteUnitsFromCareer();
-    return ok;
-  }
-
-  applyPreset(memberId: MemberId, preset: IntelPresetId): boolean {
-    const ok = applyIntelPreset(this.career, memberId, preset);
-    if (ok) this.syncActiveWhiteUnitsFromCareer();
-    return ok;
-  }
-
-  buyStatCap(memberId: MemberId): boolean {
-    return buyStatCap(this.career, memberId);
-  }
-
-  buyIqCap(memberId: MemberId): boolean {
-    return buyIqCap(this.career, memberId);
+  buyPointsCap(memberId: MemberId): boolean {
+    return buyPointsCap(this.career, memberId);
   }
 
   buyPromptSlot(memberId: MemberId): boolean {
     return buyPromptSlot(this.career, memberId);
-  }
-
-  upgradeGear(memberId: MemberId, slot: GearSlot): boolean {
-    const ok = upgradeGear(this.career, memberId, slot);
-    if (ok) this.syncActiveWhiteUnitsFromCareer();
-    return ok;
   }
 
   updatePrompt(
@@ -605,6 +639,14 @@ export class GameWorld {
     const ok = setPromptRule(this.career, memberId, slotIndex, patch);
     if (ok) this.syncActiveWhiteUnitsFromCareer();
     return ok;
+  }
+
+  claimBailoutCredits(): number {
+    if (this.career.credits >= PROGRESSION_CONFIG.bailoutThresholdCr) {
+      return 0;
+    }
+    this.career.credits += PROGRESSION_CONFIG.bailoutCredits;
+    return PROGRESSION_CONFIG.bailoutCredits;
   }
 
   getPendingIdleCredits(nowMs: number = Date.now()): {
@@ -629,10 +671,48 @@ export class GameWorld {
   }
 
   /**
-   * 現在リーグの対象ステージ・敵チームで試合を開始する。
+   * 縛りコントラクト＆CR ベット付きで現在リーグ戦を開始する。
    */
-  startLeagueMatch(mode: ControlMode, seed?: number): void {
+  startLeagueMatch(
+    mode: ControlMode,
+    seed?: number,
+    options?: {
+      readonly betCredits?: number;
+      readonly contracts?: readonly ContractId[];
+    },
+  ): void {
     const league = getLeagueDefinition(this.career.leagueIndex);
+    const betCredits = clamp(
+      Math.floor(options?.betCredits ?? 0),
+      0,
+      this.career.credits,
+    );
+    if (betCredits > 0) {
+      this.career.credits -= betCredits;
+    }
+    const contracts = [...new Set(options?.contracts ?? [])];
+    const mult = calcContractMultiplier(contracts);
+
+    const whites = buildTeamProfilesFromCareer(this.career);
+    const blacks = buildLeagueEnemyProfiles(this.career.leagueIndex);
+    const rostered =
+      contracts.length > 0
+        ? applyContractToProfiles(whites, blacks, contracts)
+        : [whites[0], whites[1], blacks[0], blacks[1]];
+
+    this.activeMatchKind = 'league';
+    this.activeContracts = contracts;
+    this.activeBet =
+      betCredits > 0 || contracts.length > 0
+        ? {
+            kind: 'league',
+            betCredits,
+            side: 'white',
+            multiplier: mult,
+            contracts,
+          }
+        : null;
+    this.customRoster = [...rostered];
     this.controlMode = mode;
     const nextSeed = seed !== undefined ? seed >>> 0 : (this.seed + 17) >>> 0;
     this.resetMatch(nextSeed, league.stageId);
@@ -640,17 +720,266 @@ export class GameWorld {
   }
 
   /**
+   * AI 観戦賭場（UNDERGROUND ARENA）用の未知の白 vs 黒対戦カードと事前試算オッズを生成する。
+   */
+  generateArenaCard(nonce?: number): ArenaCard {
+    const cardId =
+      nonce !== undefined
+        ? Math.max(1, Math.floor(nonce))
+        : ++this.arenaCardNonce;
+    const cardSeed = (this.seed + cardId * 977 + 13) >>> 0;
+    const cardRng = createRng(cardSeed);
+    const stageId =
+      STAGE_IDS[Math.floor(cardRng.next() * STAGE_IDS.length)] ?? 'small';
+
+    const archetypes: ReadonlyArray<{
+      readonly title: string;
+      readonly params: HexParams;
+      readonly shots: readonly [ShotPatternId, ShotPatternId];
+    }> = [
+      {
+        title: 'へぼ見習い隊',
+        params: {
+          paint: 1,
+          aim: 0,
+          mobility: 1,
+          ink: 0,
+          tactics: 1,
+          teamwork: 1,
+        },
+        shots: ['standard', 'standard'],
+      },
+      {
+        title: '3拡散突撃隊',
+        params: {
+          paint: 5,
+          aim: 3,
+          mobility: 7,
+          ink: 4,
+          tactics: 3,
+          teamwork: 4,
+        },
+        shots: ['spread', 'spread'],
+      },
+      {
+        title: '精密狙撃隊',
+        params: {
+          paint: 3,
+          aim: 8,
+          mobility: 3,
+          ink: 4,
+          tactics: 6,
+          teamwork: 3,
+        },
+        shots: ['sniper', 'standard'],
+      },
+      {
+        title: '曲射ボム要塞',
+        params: {
+          paint: 8,
+          aim: 4,
+          mobility: 3,
+          ink: 7,
+          tactics: 5,
+          teamwork: 4,
+        },
+        shots: ['lob', 'lob'],
+      },
+      {
+        title: '潜伏連弾隊',
+        params: {
+          paint: 4,
+          aim: 5,
+          mobility: 8,
+          ink: 5,
+          tactics: 5,
+          teamwork: 6,
+        },
+        shots: ['burst', 'spread'],
+      },
+      {
+        title: '均衡オールラウンダ',
+        params: {
+          paint: 5,
+          aim: 5,
+          mobility: 5,
+          ink: 5,
+          tactics: 5,
+          teamwork: 5,
+        },
+        shots: ['standard', 'burst'],
+      },
+    ];
+
+    const whiteIdx = Math.floor(cardRng.next() * archetypes.length);
+    let blackIdx = Math.floor(cardRng.next() * archetypes.length);
+    if (blackIdx === whiteIdx) {
+      blackIdx = (whiteIdx + 1) % archetypes.length;
+    }
+    const arch0 = {
+      title: '均衡オールラウンダ',
+      params: {
+        paint: 5,
+        aim: 5,
+        mobility: 5,
+        ink: 5,
+        tactics: 5,
+        teamwork: 5,
+      },
+      shots: ['standard', 'burst'] as readonly [ShotPatternId, ShotPatternId],
+    };
+    const wArch = archetypes[whiteIdx] ?? arch0;
+    const bArch = archetypes[blackIdx] ?? arch0;
+
+    const jitterParams = (base: HexParams): HexParams => ({
+      paint: clamp(base.paint + Math.floor(cardRng.next() * 3) - 1, 0, 10),
+      aim: clamp(base.aim + Math.floor(cardRng.next() * 3) - 1, 0, 10),
+      mobility: clamp(
+        base.mobility + Math.floor(cardRng.next() * 3) - 1,
+        0,
+        10,
+      ),
+      ink: clamp(base.ink + Math.floor(cardRng.next() * 3) - 1, 0, 10),
+      tactics: clamp(base.tactics + Math.floor(cardRng.next() * 3) - 1, 0, 10),
+      teamwork: clamp(
+        base.teamwork + Math.floor(cardRng.next() * 3) - 1,
+        0,
+        10,
+      ),
+    });
+
+    const randomShot = (fallback: ShotPatternId): ShotPatternId =>
+      cardRng.next() < 0.35
+        ? (SHOT_PATTERN_IDS[
+            Math.floor(cardRng.next() * SHOT_PATTERN_IDS.length)
+          ] ?? fallback)
+        : fallback;
+
+    const wParams = jitterParams(wArch.params);
+    const bParams = jitterParams(bArch.params);
+    const whiteProfiles: readonly [AgentProfile, AgentProfile] = [
+      {
+        id: 'w1',
+        name: 'W-1',
+        team: 'white',
+        shotPattern: randomShot(wArch.shots[0]),
+        params: wParams,
+        prompts: [
+          { when: 'endgame_20s', action: 'paint_unpainted', enabled: true },
+        ],
+      },
+      {
+        id: 'w2',
+        name: 'W-2',
+        team: 'white',
+        shotPattern: randomShot(wArch.shots[1]),
+        params: wParams,
+        prompts: [{ when: 'hp_low_40', action: 'retreat_swim', enabled: true }],
+      },
+    ];
+    const blackProfiles: readonly [AgentProfile, AgentProfile] = [
+      {
+        id: 'b1',
+        name: 'B-1',
+        team: 'black',
+        shotPattern: randomShot(bArch.shots[0]),
+        params: bParams,
+        prompts: [
+          { when: 'endgame_20s', action: 'paint_unpainted', enabled: true },
+        ],
+      },
+      {
+        id: 'b2',
+        name: 'B-2',
+        team: 'black',
+        shotPattern: randomShot(bArch.shots[1]),
+        params: bParams,
+        prompts: [{ when: 'hp_low_40', action: 'retreat_swim', enabled: true }],
+      },
+    ];
+
+    const sampleBench = runHeadToHeadBenchmark(
+      whiteProfiles,
+      blackProfiles,
+      stageId,
+      6,
+      0,
+      (cardSeed + 501) >>> 0,
+    );
+    const rawEst =
+      (sampleBench.wins + sampleBench.draws * 0.5) /
+      Math.max(1, sampleBench.matches);
+    const estWinRate = clamp(rawEst, 0.18, 0.82);
+    const whiteOdds = Number(clamp(0.94 / estWinRate, 1.15, 4.4).toFixed(2));
+    const blackOdds = Number(
+      clamp(0.94 / (1 - estWinRate), 1.15, 4.4).toFixed(2),
+    );
+
+    return {
+      cardId,
+      seed: (cardSeed + 71) >>> 0,
+      stageId,
+      title: `${STAGE_PRESETS[stageId].shortLabel} ${wArch.title} vs ${bArch.title}`,
+      whiteTeamName: wArch.title,
+      blackTeamName: bArch.title,
+      whiteProfiles,
+      blackProfiles,
+      whiteOdds,
+      blackOdds,
+      whiteEstWinRate: Number(estWinRate.toFixed(2)),
+    };
+  }
+
+  /**
+   * AI 観戦賭場のカードへ CR を賭けて AI 観戦を開始する。
+   */
+  startArenaBetMatch(
+    card: ArenaCard,
+    betSide: TeamId,
+    betCredits: number,
+  ): boolean {
+    const safeBet = clamp(Math.floor(betCredits), 0, this.career.credits);
+    if (safeBet <= 0) return false;
+
+    this.career.credits -= safeBet;
+    const odds = betSide === 'white' ? card.whiteOdds : card.blackOdds;
+    this.activeMatchKind = 'arena';
+    this.activeContracts = [];
+    this.activeBet = {
+      kind: 'arena',
+      betCredits: safeBet,
+      side: betSide,
+      multiplier: odds,
+      contracts: [],
+      cardTitle: card.title,
+    };
+    this.customRoster = [
+      card.whiteProfiles[0],
+      card.whiteProfiles[1],
+      card.blackProfiles[0],
+      card.blackProfiles[1],
+    ];
+    this.controlMode = 'spectate';
+    this.resetMatch(card.seed, card.stageId);
+    this.start();
+    return true;
+  }
+
+  /**
    * 指定試合数をヘッドレス早送りで即消化し、報酬・昇格をキャリアへ反映してサマリーを返す。
    */
-  simulateQuickMatches(count: number): QuickMatchSummary {
+  simulateQuickMatches(
+    count: number,
+    contracts: readonly ContractId[] = [],
+  ): QuickMatchSummary {
     const safeCount = clamp(Math.floor(count), 1, 20);
     const results: QuickMatchEntry[] = [];
     let wins = 0;
     let losses = 0;
     let draws = 0;
     let totalCreditsEarned = 0;
-    let totalResearchEarned = 0;
     let promotedCount = 0;
+    const mult = calcContractMultiplier(contracts);
 
     for (let i = 0; i < safeCount; i++) {
       this.quickMatchNonce += 1;
@@ -658,13 +987,17 @@ export class GameWorld {
       const matchSeed = (this.seed + this.quickMatchNonce * 131 + i * 17) >>> 0;
       const whites = buildTeamProfilesFromCareer(this.career);
       const blacks = buildLeagueEnemyProfiles(this.career.leagueIndex);
+      const rostered =
+        contracts.length > 0
+          ? applyContractToProfiles(whites, blacks, contracts)
+          : [whites[0], whites[1], blacks[0], blacks[1]];
       const outcome = runSingleHeadlessMatch(
-        [whites[0], whites[1], blacks[0], blacks[1]],
+        rostered,
         league.stageId,
         matchSeed,
       );
 
-      const applied = this.applyLeagueOutcome(outcome.winner);
+      const applied = this.applyLeagueOutcome(outcome.winner, mult);
       if (outcome.winner === 'white') {
         wins += 1;
       } else if (outcome.winner === 'black') {
@@ -674,7 +1007,6 @@ export class GameWorld {
       }
       this.totalKOs += outcome.totalKOs;
       totalCreditsEarned += applied.rewardCredits;
-      totalResearchEarned += applied.rewardPts;
       if (applied.promoted) {
         promotedCount += 1;
       }
@@ -688,7 +1020,6 @@ export class GameWorld {
         whiteRatio: outcome.whiteRatio,
         blackRatio: outcome.blackRatio,
         rewardCredits: applied.rewardCredits,
-        rewardResearchPts: applied.rewardPts,
         promoted: applied.promoted,
         leagueNameAfter: applied.leagueName,
       });
@@ -701,7 +1032,6 @@ export class GameWorld {
       losses,
       draws,
       totalCreditsEarned,
-      totalResearchEarned,
       promotedCount,
       currentLeagueIndex: finalLeague.index,
       currentLeagueName: finalLeague.name,
@@ -1555,29 +1885,38 @@ export class GameWorld {
     return Number.isFinite(best) ? Number(best.toFixed(2)) : null;
   }
 
-  private applyLeagueOutcome(winner: TeamId | 'draw'): {
+  private applyLeagueOutcome(
+    winner: TeamId | 'draw',
+    contractMult = 1.0,
+  ): {
     readonly rewardCredits: number;
-    readonly rewardPts: number;
     readonly promoted: boolean;
     readonly leagueName: string;
   } {
     const league = getLeagueDefinition(this.career.leagueIndex);
     const rate =
       winner === 'white'
-        ? 1.0
+        ? contractMult
         : winner === 'draw'
-          ? 0.6
+          ? 0.5 * contractMult
           : PROGRESSION_CONFIG.lossRewardRate;
     const rewardCredits = Math.round(league.winCredits * rate);
-    const rewardPts = Math.round(league.winResearchPts * rate);
 
     this.career.credits += rewardCredits;
-    this.career.researchPts += rewardPts;
     this.career.totalMatches += 1;
 
     let promoted = false;
     if (winner === 'white') {
       this.career.totalWins += 1;
+      this.career.currentWinStreak += 1;
+      this.career.bestWinStreak = Math.max(
+        this.career.bestWinStreak,
+        this.career.currentWinStreak,
+      );
+      this.career.bestContractMult = Math.max(
+        this.career.bestContractMult,
+        contractMult,
+      );
       if (this.career.leagueIndex < LEAGUES.length - 1) {
         this.career.leagueWins += 1;
         if (this.career.leagueWins >= PROGRESSION_CONFIG.leagueWinsToPromote) {
@@ -1588,12 +1927,13 @@ export class GameWorld {
       } else {
         this.career.leagueWins += 1;
       }
+    } else if (winner === 'black') {
+      this.career.currentWinStreak = 0;
     }
 
     const afterLeague = getLeagueDefinition(this.career.leagueIndex);
     return {
       rewardCredits,
-      rewardPts,
       promoted,
       leagueName: afterLeague.name,
     };
@@ -1639,25 +1979,84 @@ export class GameWorld {
     const playerDeaths = player ? player.deaths : 0;
     const playerPainted = player ? player.paintedTiles : 0;
 
-    const applied = this.applyLeagueOutcome(winner);
     this.mazeWinnerName = mazeWinnerName;
+    const bet = this.activeBet;
+    let rewardCredits = 0;
+    const betCredits = bet ? bet.betCredits : 0;
+    let betNetCredits = 0;
+    let betOutcome: BetOutcome = 'none';
+    const contractMultiplier = bet ? bet.multiplier : 1.0;
+    let promoted = false;
+    let leagueName = getLeagueDefinition(this.career.leagueIndex).name;
+
+    if (this.activeMatchKind === 'arena' && bet) {
+      this.career.arenaMatches += 1;
+      if (winner === bet.side) {
+        const payout = Math.round(bet.betCredits * bet.multiplier);
+        this.career.credits += payout;
+        this.career.arenaWins += 1;
+        this.career.arenaStreak += 1;
+        this.career.arenaBestStreak = Math.max(
+          this.career.arenaBestStreak,
+          this.career.arenaStreak,
+        );
+        betOutcome = 'win';
+        betNetCredits = payout - bet.betCredits;
+        rewardCredits = payout;
+      } else if (winner === 'draw') {
+        this.career.credits += bet.betCredits;
+        betOutcome = 'refund';
+        betNetCredits = 0;
+        rewardCredits = bet.betCredits;
+      } else {
+        this.career.arenaStreak = 0;
+        betOutcome = 'lose';
+        betNetCredits = -bet.betCredits;
+      }
+    } else {
+      const applied = this.applyLeagueOutcome(winner, contractMultiplier);
+      rewardCredits = applied.rewardCredits;
+      promoted = applied.promoted;
+      leagueName = applied.leagueName;
+      if (betCredits > 0) {
+        if (winner === 'white') {
+          const payout = Math.round(
+            betCredits * (1 + 0.8 * contractMultiplier),
+          );
+          this.career.credits += payout;
+          betOutcome = 'win';
+          betNetCredits = payout - betCredits;
+        } else if (winner === 'draw') {
+          this.career.credits += betCredits;
+          betOutcome = 'refund';
+          betNetCredits = 0;
+        } else {
+          betOutcome = 'lose';
+          betNetCredits = -betCredits;
+        }
+      }
+    }
 
     this.matchResult = {
       winner,
       clearReason,
       mazeWinnerName,
+      matchKind: this.activeMatchKind,
       whiteRatio: Number(stats.whiteRatio.toFixed(4)),
       blackRatio: Number(stats.blackRatio.toFixed(4)),
-      rewardCredits: applied.rewardCredits,
-      rewardPts: applied.rewardPts,
-      promoted: applied.promoted,
-      leagueName: applied.leagueName,
+      rewardCredits,
+      betCredits,
+      betNetCredits,
+      betOutcome,
+      contractMultiplier,
+      promoted,
+      leagueName,
       playerKills,
       playerDeaths,
       playerPainted,
     };
 
-    const promoNote = applied.promoted ? ` ${applied.leagueName}へ昇格！` : '';
+    const promoNote = promoted ? ` ${leagueName}へ昇格！` : '';
     let resultText: string;
     if (clearReason === 'maze_goal' && mazeWinnerName) {
       const teamLabel = winner === 'white' ? '白チーム' : '黒チーム';
@@ -1688,7 +2087,7 @@ export class GameWorld {
       y: 1.5,
       z: (this.arena.height - 1) * 0.5,
     });
-    if (applied.promoted) {
+    if (promoted) {
       this.pushFxEvent({
         kind: 'promote',
         team: 'white',
@@ -1803,6 +2202,8 @@ export class GameWorld {
       seed: this.seed,
       stageId: this.stageId,
       battleMode: this.arena.battleMode,
+      matchKind: this.activeMatchKind,
+      activeBet: this.activeBet,
       gridWidth: this.arena.width,
       gridHeight: this.arena.height,
       matchDurationSec,
@@ -1826,7 +2227,13 @@ export class GameWorld {
       matchCount: this.career.totalMatches,
       wins: this.career.totalWins,
       credits: this.career.credits,
-      researchPts: this.career.researchPts,
+      currentWinStreak: this.career.currentWinStreak,
+      bestWinStreak: this.career.bestWinStreak,
+      bestContractMult: this.career.bestContractMult,
+      arenaMatches: this.career.arenaMatches,
+      arenaWins: this.career.arenaWins,
+      arenaStreak: this.career.arenaStreak,
+      arenaBestStreak: this.career.arenaBestStreak,
       leagueIndex: league.index,
       leagueName: league.name,
       leagueWins: this.career.leagueWins,
@@ -1872,7 +2279,6 @@ export class GameWorld {
       scene: saveScene,
       matchCount: savedCareer.totalMatches,
       wins: savedCareer.totalWins,
-      researchPts: savedCareer.researchPts,
       totalKOs: this.totalKOs,
       career: savedCareer,
       units: this.units.map((u) => ({
@@ -1906,6 +2312,9 @@ export class GameWorld {
     }
     this.career = cloneCareer(data.career);
     this.customRoster = null;
+    this.activeMatchKind = 'free';
+    this.activeContracts = [];
+    this.activeBet = null;
     this.resetMatch(data.seed, data.stageId);
     this.controlMode = data.controlMode;
     this.simSpeed = data.simSpeed;
@@ -1971,10 +2380,14 @@ export class GameWorld {
         clearReason:
           this.arena.battleMode === 'maze' ? 'maze_distance' : 'turf_score',
         mazeWinnerName: null,
+        matchKind: 'league',
         whiteRatio: Number(stats.whiteRatio.toFixed(4)),
         blackRatio: Number(stats.blackRatio.toFixed(4)),
         rewardCredits: Math.round(league.winCredits * rate),
-        rewardPts: Math.round(league.winResearchPts * rate),
+        betCredits: 0,
+        betNetCredits: 0,
+        betOutcome: 'none',
+        contractMultiplier: 1.0,
         promoted: false,
         leagueName: league.name,
         playerKills: player ? player.kills : 0,

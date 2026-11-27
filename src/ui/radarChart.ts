@@ -1,24 +1,15 @@
-import type { IntelKey, StatKey } from '../core/progression';
+import type { ParamKey } from '../core/progression';
 
-export const SHORT_STAT_LABELS: Record<StatKey, string> = {
-  paintPower: '塗り',
-  mobility: '機動',
-  inkEfficiency: '効率',
-  combat: '火力',
+export const SHORT_PARAM_LABELS: Record<ParamKey, string> = {
+  paint: '塗り',
+  aim: '狙い',
+  mobility: '足',
+  ink: '節約',
+  tactics: '判断',
+  teamwork: '連携',
 };
 
-export const SHORT_INTEL_LABELS: Record<IntelKey, string> = {
-  clusterScan: '索敵',
-  highGroundFocus: '高台',
-  flankStealth: '潜伏',
-  inkDiscipline: '節約',
-  aimLead: '偏差',
-  retreatSense: '離脱',
-  teamSpread: '分散',
-  endgameRush: '終盤',
-};
-
-const VIEW_SIZE = 240;
+const VIEW_SIZE = 220;
 const CENTER = VIEW_SIZE * 0.5;
 const MAX_RADIUS = 56;
 const LABEL_RADIUS = 72;
@@ -33,7 +24,8 @@ export interface RadarAxis {
 
 export interface RadarChartOptions {
   readonly size?: number;
-  readonly onAdjust: (key: string, delta: number) => void;
+  readonly readonly?: boolean;
+  readonly onAdjust?: (key: string, delta: number) => void;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -41,7 +33,7 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 /**
- * ドラッグ／タップで各頂点を直接伸縮できる白黒モノクロ Canvas 多角形レーダーチャート。
+ * ドラッグ／タップで各頂点を伸縮できる白黒モノクロ Canvas 多角形レーダーチャート。
  * CSS 変数（tokens.css）をランタイム取得して描画し、カラーコード直書きを行わない。
  */
 export class RadarChart {
@@ -49,8 +41,9 @@ export class RadarChart {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly logicalSize: number;
+  private readonly isReadonly: boolean;
 
-  private readonly onAdjust: (key: string, delta: number) => void;
+  private readonly onAdjust?: (key: string, delta: number) => void;
   private axes: readonly RadarAxis[] = [];
   private remainingPoints = 0;
   private draggingAxisIdx: number | null = null;
@@ -58,29 +51,36 @@ export class RadarChart {
   constructor(options: RadarChartOptions) {
     this.onAdjust = options.onAdjust;
     this.logicalSize = options.size ?? VIEW_SIZE;
+    this.isReadonly = Boolean(options.readonly);
 
     this.element = document.createElement('div');
     this.element.className = 'radar-wrap';
 
     this.canvas = document.createElement('canvas');
-    this.canvas.className = 'radar-canvas';
+    this.canvas.className = this.isReadonly
+      ? 'radar-canvas radar-canvas-readonly'
+      : 'radar-canvas';
     this.canvas.setAttribute('role', 'img');
-    this.canvas.setAttribute('aria-label', 'パラメータ多角形チャート');
+    this.canvas.setAttribute('aria-label', '六角形パラメータチャート');
     this.canvas.style.maxWidth = `${this.logicalSize}px`;
     this.ctx = this.canvas.getContext('2d');
 
     this.element.append(this.canvas);
 
-    this.canvas.addEventListener('pointerdown', (e) =>
-      this.handlePointerDown(e),
-    );
-    this.canvas.addEventListener('pointermove', (e) =>
-      this.handlePointerMove(e),
-    );
-    this.canvas.addEventListener('pointerup', (e) => this.handlePointerEnd(e));
-    this.canvas.addEventListener('pointercancel', (e) =>
-      this.handlePointerEnd(e),
-    );
+    if (!this.isReadonly) {
+      this.canvas.addEventListener('pointerdown', (e) =>
+        this.handlePointerDown(e),
+      );
+      this.canvas.addEventListener('pointermove', (e) =>
+        this.handlePointerMove(e),
+      );
+      this.canvas.addEventListener('pointerup', (e) =>
+        this.handlePointerEnd(e),
+      );
+      this.canvas.addEventListener('pointercancel', (e) =>
+        this.handlePointerEnd(e),
+      );
+    }
   }
 
   update(axes: readonly RadarAxis[], remainingPoints: number): void {
@@ -125,7 +125,7 @@ export class RadarChart {
     const textColor = tok('--color-text');
     const fontMono = tok('--font-mono') || 'monospace';
 
-    // 3 段階の同心多角形ガイド（33%, 66%, 100%）
+    // 3 段階の同心六角形ガイド（33%, 66%, 100%）
     for (const level of [0.33, 0.66, 1.0]) {
       ctx.beginPath();
       for (let i = 0; i < count; i++) {
@@ -163,7 +163,7 @@ export class RadarChart {
       if (!axis) continue;
       const span = Math.max(1, axis.max - axis.min);
       const rawRatio = clamp((axis.value - axis.min) / span, 0, 1);
-      const radiusRatio = axis.min > 0 ? 0.14 + rawRatio * 0.86 : rawRatio;
+      const radiusRatio = 0.1 + rawRatio * 0.9;
       const r = MAX_RADIUS * radiusRatio;
       const angle = this.axisAngle(i, count);
       vertices.push({
@@ -191,7 +191,7 @@ export class RadarChart {
     }
 
     // 頂点ハンドル＋外周ラベル
-    ctx.font = `700 10px ${fontMono}`;
+    ctx.font = `700 10.5px ${fontMono}`;
     ctx.textBaseline = 'middle';
     for (let i = 0; i < count; i++) {
       const axis = this.axes[i];
@@ -199,12 +199,13 @@ export class RadarChart {
       if (!axis || !v) continue;
 
       const isActive = this.draggingAxisIdx === i;
+      const radius = this.isReadonly ? 2.8 : isActive ? 5.2 : 3.8;
       ctx.beginPath();
-      ctx.arc(v.x, v.y, isActive ? 5.2 : 3.8, 0, Math.PI * 2);
+      ctx.arc(v.x, v.y, radius, 0, Math.PI * 2);
       ctx.fillStyle = isActive ? accent : surface;
       ctx.fill();
       ctx.strokeStyle = isActive ? borderStrong : accent;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = this.isReadonly ? 1.5 : 2;
       ctx.stroke();
 
       const angle = this.axisAngle(i, count);
@@ -220,7 +221,7 @@ export class RadarChart {
         ctx.textAlign = 'right';
       }
       ctx.fillStyle = textColor;
-      ctx.fillText(`${axis.label} ${axis.value}`, lx, ly);
+      ctx.fillText(`${axis.label}${axis.value}`, lx, ly);
     }
 
     ctx.restore();
@@ -259,6 +260,7 @@ export class RadarChart {
   }
 
   private applyPointerToAxis(axisIdx: number, sx: number, sy: number): void {
+    if (!this.onAdjust) return;
     const axis = this.axes[axisIdx];
     const count = this.axes.length;
     if (!axis || count < 3) return;
@@ -267,8 +269,7 @@ export class RadarChart {
     const proj =
       (sx - CENTER) * Math.cos(angle) + (sy - CENTER) * Math.sin(angle);
     const rawRatio = clamp(proj / MAX_RADIUS, 0, 1);
-    const normRatio =
-      axis.min > 0 ? clamp((rawRatio - 0.14) / 0.86, 0, 1) : rawRatio;
+    const normRatio = clamp((rawRatio - 0.1) / 0.9, 0, 1);
     const targetVal = Math.round(axis.min + normRatio * (axis.max - axis.min));
     const diff = targetVal - axis.value;
     if (diff === 0) return;

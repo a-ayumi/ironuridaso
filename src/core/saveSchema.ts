@@ -5,7 +5,7 @@ import {
   SAVE_VERSION,
   STAGE_PRESETS,
 } from '../config/constants';
-import { getUsedIqPoints, getUsedStatPoints, LEAGUES } from './progression';
+import { getUsedParamPoints, LEAGUES } from './progression';
 
 export const QualitySchema = z.enum(['high', 'low']);
 export const TeamSchema = z.enum(['white', 'black']);
@@ -68,55 +68,24 @@ export const PromptRuleSchema = z.object({
   enabled: z.boolean(),
 });
 
-const statField = z
+const paramField = z
   .number()
   .int()
-  .min(PROGRESSION_CONFIG.minStatLevel)
-  .max(PROGRESSION_CONFIG.maxStatLevel);
-
-const intelField = z
-  .number()
-  .int()
-  .min(PROGRESSION_CONFIG.minIntelLevel)
-  .max(PROGRESSION_CONFIG.maxIntelLevel);
-
-const gearField = z
-  .number()
-  .int()
-  .min(PROGRESSION_CONFIG.minGearLevel)
-  .max(PROGRESSION_CONFIG.maxGearLevel);
+  .min(PROGRESSION_CONFIG.minParamLevel)
+  .max(PROGRESSION_CONFIG.maxParamLevel);
 
 export const MemberBuildSchema = z.object({
   id: z.enum(['w1', 'w2']),
   name: z.string().min(1).max(24),
   shotPattern: ShotPatternSchema,
-  statPointsCap: z
-    .number()
-    .int()
-    .min(PROGRESSION_CONFIG.minStatLevel * 4)
-    .max(PROGRESSION_CONFIG.maxStatCap),
-  stats: z.object({
-    paintPower: statField,
-    mobility: statField,
-    inkEfficiency: statField,
-    combat: statField,
-  }),
-  iqPointsCap: z.number().int().min(0).max(PROGRESSION_CONFIG.maxIqCap),
-  intel: z.object({
-    clusterScan: intelField,
-    highGroundFocus: intelField,
-    flankStealth: intelField,
-    inkDiscipline: intelField,
-    aimLead: intelField,
-    retreatSense: intelField,
-    teamSpread: intelField,
-    endgameRush: intelField,
-  }),
-  gear: z.object({
-    mouse: gearField,
-    keyboard: gearField,
-    headset: gearField,
-    monitor: gearField,
+  pointsCap: z.number().int().min(0).max(PROGRESSION_CONFIG.maxPointsCap),
+  params: z.object({
+    paint: paramField,
+    aim: paramField,
+    mobility: paramField,
+    ink: paramField,
+    tactics: paramField,
+    teamwork: paramField,
   }),
   promptSlots: z
     .number()
@@ -128,7 +97,6 @@ export const MemberBuildSchema = z.object({
 
 export const CareerStateSchema = z.object({
   credits: z.number().int().min(0).max(100_000_000),
-  researchPts: z.number().int().min(0).max(10_000_000),
   leagueIndex: z
     .number()
     .int()
@@ -137,6 +105,13 @@ export const CareerStateSchema = z.object({
   leagueWins: z.number().int().min(0).max(100),
   totalMatches: z.number().int().min(0).max(1_000_000),
   totalWins: z.number().int().min(0).max(1_000_000),
+  currentWinStreak: z.number().int().min(0).max(1_000_000),
+  bestWinStreak: z.number().int().min(0).max(1_000_000),
+  bestContractMult: z.number().finite().min(1).max(10),
+  arenaMatches: z.number().int().min(0).max(1_000_000),
+  arenaWins: z.number().int().min(0).max(1_000_000),
+  arenaStreak: z.number().int().min(0).max(1_000_000),
+  arenaBestStreak: z.number().int().min(0).max(1_000_000),
   lastSavedAtMs: z.number().finite().min(0),
   members: z.tuple([MemberBuildSchema, MemberBuildSchema]),
 });
@@ -176,7 +151,6 @@ export const SaveDataSchema = z
     scene: SceneSaveStateSchema,
     matchCount: z.number().int().min(0).max(1_000_000),
     wins: z.number().int().min(0).max(1_000_000),
-    researchPts: z.number().int().min(0).max(10_000_000),
     totalKOs: z.number().int().min(0).max(1_000_000),
     career: CareerStateSchema,
     units: z.array(SavedUnitSchema).length(4),
@@ -238,24 +212,23 @@ export const SaveDataSchema = z
         message: 'totalWins must be <= totalMatches',
       });
     }
+    if (data.career.arenaWins > data.career.arenaMatches) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['career', 'arenaWins'],
+        message: 'arenaWins must be <= arenaMatches',
+      });
+    }
 
     for (let i = 0; i < data.career.members.length; i++) {
       const member = data.career.members[i];
       if (!member) continue;
-      const usedStats = getUsedStatPoints(member);
-      if (usedStats > member.statPointsCap) {
+      const used = getUsedParamPoints(member);
+      if (used > member.pointsCap) {
         ctx.addIssue({
           code: 'custom',
-          path: ['career', 'members', i, 'stats'],
-          message: `used stat points (${usedStats}) exceed statPointsCap (${member.statPointsCap})`,
-        });
-      }
-      const usedIq = getUsedIqPoints(member);
-      if (usedIq > member.iqPointsCap) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['career', 'members', i, 'intel'],
-          message: `used IQ points (${usedIq}) exceed iqPointsCap (${member.iqPointsCap})`,
+          path: ['career', 'members', i, 'params'],
+          message: `used params (${used}) exceed pointsCap (${member.pointsCap})`,
         });
       }
     }
@@ -268,7 +241,7 @@ export type ParseSaveResult =
   | { ok: false; error: string };
 
 /**
- * 読み込んだセーブデータを信用せず、ステージ・ショットパターン・育成ポイント上限を Zod で厳格検証する。
+ * 読み込んだセーブデータを信用せず、ステージ・ショット・六角形ポイント上限を Zod v6 で厳格検証する。
  */
 export function parseSaveData(raw: unknown): ParseSaveResult {
   const result = SaveDataSchema.safeParse(raw);

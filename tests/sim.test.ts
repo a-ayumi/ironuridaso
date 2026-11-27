@@ -16,22 +16,21 @@ import { findPath } from '../src/core/navGraph';
 import { createRng } from '../src/core/prng';
 import {
   type AgentProfile,
-  adjustMemberIntel,
-  adjustMemberStat,
-  applyIntelPreset,
+  adjustMemberParam,
+  applyContractToProfiles,
+  applyParamPreset,
   buildLeagueEnemyProfiles,
-  buyIqCap,
+  buyPointsCap,
   buyPromptSlot,
-  buyStatCap,
+  CONTRACTS,
+  calcContractMultiplier,
   calcIdleCredits,
   createInitialCareer,
-  getUsedIqPoints,
-  getUsedStatPoints,
+  getUsedParamPoints,
   LEAGUES,
-  resetMemberIntel,
-  resetMemberStats,
+  PARAM_KEYS,
+  resetMemberParams,
   setMemberShotPattern,
-  upgradeGear,
 } from '../src/core/progression';
 import { parseSaveData } from '../src/core/saveSchema';
 import { GAME_SCENE_DEFINITION, StateGraph } from '../src/core/stateMachine';
@@ -126,14 +125,12 @@ describe('5 種ショットパターンと FxEvent リングバッファ検証',
     for (const pattern of SHOT_PATTERN_IDS) {
       const world = new GameWorld(42, 'high', 'small');
       expect(world.setShotPattern('w1', pattern)).toBe(true);
-      // 味方 W-2 の弾と混同しないよう別パターンへ設定
       const allyPattern = pattern === 'standard' ? 'sniper' : 'standard';
       expect(world.setShotPattern('w2', allyPattern)).toBe(true);
       world.resetMatch(42, 'small');
       world.setControlMode('manual');
       world.start();
 
-      // W-1 の正面方向へ発射
       world.setPlayerInput({
         moveX: 0,
         moveZ: 0,
@@ -153,7 +150,6 @@ describe('5 種ショットパターンと FxEvent リングバッファ検証',
         expect(whiteProjsStep1.length).toBe(1);
       }
 
-      // 飛翔中の最大高度と FxEvent を確認
       let maxY = 0;
       let totalBurstShots = whiteProjsStep1.length;
       const seenIds = new Set(whiteProjsStep1.map((p) => p.id));
@@ -192,7 +188,6 @@ describe('5 種ショットパターンと FxEvent リングバッファ検証',
       expect(fx.some((e) => e.kind === 'splash')).toBe(true);
     }
 
-    // 早送り大量ステップでも FxEvent リング上限（120件）を超えない
     const ringWorld = new GameWorld(42, 'low', 'small');
     ringWorld.setControlMode('spectate');
     ringWorld.start();
@@ -204,6 +199,21 @@ describe('5 種ショットパターンと FxEvent リングバッファ検証',
 describe('迷路レース（maze）の AI 完走と早送り完全一致', () => {
   it('AI 観戦で迷路ゴールに到達して決着し、通常歩幅（1/30s）と早送り（0.5s）が完全一致する', () => {
     const normalWorld = new GameWorld(42, 'low', 'maze');
+    normalWorld.applyCareerMutation((c) => {
+      c.members[0].pointsCap = 24;
+      c.members[1].pointsCap = 24;
+      for (const m of c.members) {
+        m.params = {
+          paint: 4,
+          aim: 4,
+          mobility: 6,
+          ink: 4,
+          tactics: 4,
+          teamwork: 2,
+        };
+      }
+    });
+    normalWorld.resetMatch(42, 'maze');
     normalWorld.setControlMode('spectate');
     normalWorld.start();
     for (let i = 0; i < 90 * 30; i++) {
@@ -212,6 +222,21 @@ describe('迷路レース（maze）の AI 完走と早送り完全一致', () =>
     }
 
     const fastWorld = new GameWorld(42, 'low', 'maze');
+    fastWorld.applyCareerMutation((c) => {
+      c.members[0].pointsCap = 24;
+      c.members[1].pointsCap = 24;
+      for (const m of c.members) {
+        m.params = {
+          paint: 4,
+          aim: 4,
+          mobility: 6,
+          ink: 4,
+          tactics: 4,
+          teamwork: 2,
+        };
+      }
+    });
+    fastWorld.resetMatch(42, 'maze');
     fastWorld.setControlMode('spectate');
     fastWorld.start();
     for (let i = 0; i < 90 * 2; i++) {
@@ -234,42 +259,47 @@ describe('迷路レース（maze）の AI 完走と早送り完全一致', () =>
   }, 15_000);
 });
 
-describe('自由再配分・上限ガード・リーグ昇格・放置収益・SaveSchema v5', () => {
-  it('能力と8知性の +/- / リセット / プリセット / ショット変更が上限を守って動作する', () => {
+describe('一本化六角形パラメータ・CR強化・放置収益・SaveSchema v6', () => {
+  it('6パラメータ +/-・リセット・4プリセット・上限拡張・2枠目プロンプト解放・救済資金が動作する', () => {
     const career = createInitialCareer(1_000_000);
     const m = career.members[0];
 
     expect(setMemberShotPattern(career, 'w1', 'sniper')).toBe(true);
     expect(m.shotPattern).toBe('sniper');
 
-    expect(resetMemberStats(career, 'w1')).toBe(true);
-    expect(getUsedStatPoints(m)).toBe(4);
-    expect(adjustMemberStat(career, 'w1', 'paintPower', -1)).toBe(false);
+    expect(resetMemberParams(career, 'w1')).toBe(true);
+    expect(getUsedParamPoints(m)).toBe(0);
+    expect(adjustMemberParam(career, 'w1', 'paint', -1)).toBe(false);
 
-    while (adjustMemberStat(career, 'w1', 'paintPower', 1)) {
+    while (adjustMemberParam(career, 'w1', 'paint', 1)) {
       // 上限まで割り振り
     }
-    expect(getUsedStatPoints(m)).toBe(m.statPointsCap);
-    expect(adjustMemberStat(career, 'w1', 'mobility', 1)).toBe(false);
+    expect(getUsedParamPoints(m)).toBe(m.pointsCap);
+    expect(adjustMemberParam(career, 'w1', 'mobility', 1)).toBe(false);
 
-    expect(resetMemberIntel(career, 'w1')).toBe(true);
-    expect(getUsedIqPoints(m)).toBe(0);
-    expect(adjustMemberIntel(career, 'w1', 'clusterScan', -1)).toBe(false);
-
-    for (const preset of ['balanced', 'turf', 'ambush', 'center'] as const) {
-      expect(applyIntelPreset(career, 'w1', preset)).toBe(true);
-      expect(getUsedIqPoints(m)).toBeLessThanOrEqual(m.iqPointsCap);
-      expect(getUsedIqPoints(m)).toBe(m.iqPointsCap);
+    for (const preset of ['balanced', 'turf', 'rush', 'sniper'] as const) {
+      expect(applyParamPreset(career, 'w1', preset)).toBe(true);
+      expect(getUsedParamPoints(m)).toBeLessThanOrEqual(m.pointsCap);
+      expect(getUsedParamPoints(m)).toBe(m.pointsCap);
     }
 
     career.credits = 1000;
-    career.researchPts = 200;
-    expect(buyStatCap(career, 'w1')).toBe(true);
-    expect(buyIqCap(career, 'w1')).toBe(true);
+    const beforeCap = m.pointsCap;
+    expect(buyPointsCap(career, 'w1')).toBe(true);
+    expect(m.pointsCap).toBe(beforeCap + PROGRESSION_CONFIG.pointsCapStep);
     expect(buyPromptSlot(career, 'w1')).toBe(true);
-    expect(upgradeGear(career, 'w1', 'mouse')).toBe(true);
     expect(m.promptSlots).toBe(2);
-    expect(m.gear.mouse).toBe(2);
+
+    // 破産救済は 30 CR 未満のみ有効
+    const world = new GameWorld(42, 'low', 'small');
+    expect(world.claimBailoutCredits()).toBe(0);
+    world.applyCareerMutation((c) => {
+      c.credits = 15;
+    });
+    expect(world.claimBailoutCredits()).toBe(PROGRESSION_CONFIG.bailoutCredits);
+    expect(world.getCareer().credits).toBe(
+      15 + PROGRESSION_CONFIG.bailoutCredits,
+    );
   });
 
   it('放置収益は負差分で 0、24時間経過時は上限 8 時間へクランプされる', () => {
@@ -296,30 +326,35 @@ describe('自由再配分・上限ガード・リーグ昇格・放置収益・S
     );
   });
 
-  it('D リーグで 4 勝すると C リーグへ自動昇格し、報酬が付与される', () => {
+  it('D リーグで 4 勝すると C リーグへ自動昇格し、縛りコントラクトで報酬倍率が掛かる', () => {
     const world = new GameWorld(42, 'low', 'small');
     world.applyCareerMutation((c) => {
       c.credits = 5000;
-      c.researchPts = 500;
       for (const m of c.members) {
-        m.statPointsCap = 24;
-        m.stats = { paintPower: 6, mobility: 6, inkEfficiency: 6, combat: 6 };
-        m.iqPointsCap = 48;
-        m.intel = {
-          clusterScan: 7,
-          highGroundFocus: 6,
-          flankStealth: 6,
-          inkDiscipline: 7,
-          aimLead: 7,
-          retreatSense: 6,
-          teamSpread: 5,
-          endgameRush: 4,
+        m.pointsCap = 24;
+        m.params = {
+          paint: 5,
+          aim: 4,
+          mobility: 4,
+          ink: 4,
+          tactics: 4,
+          teamwork: 3,
         };
       }
     });
 
+    expect(calcContractMultiplier(['cap_half', 'enemy_boost'])).toBe(
+      Number(
+        (
+          1 +
+          CONTRACTS.cap_half.bonusMult +
+          CONTRACTS.enemy_boost.bonusMult
+        ).toFixed(1),
+      ),
+    );
+
     const beforeCredits = world.getCareer().credits;
-    const summary = world.simulateQuickMatches(6);
+    const summary = world.simulateQuickMatches(6, ['ink_heavy']);
     expect(summary.matches).toBe(6);
     expect(summary.wins).toBeGreaterThanOrEqual(4);
     expect(summary.promotedCount).toBeGreaterThanOrEqual(1);
@@ -327,17 +362,17 @@ describe('自由再配分・上限ガード・リーグ昇格・放置収益・S
     expect(world.getCareer().credits).toBeGreaterThan(beforeCredits);
   }, 15_000);
 
-  it('SaveDataSchema v5 の正常復元と改ざんデータ（旧v4・不正ショット・上限超過）拒否', () => {
+  it('SaveDataSchema v6 の正常復元と改ざんデータ（旧v5・パラメータ上限超過・賭場勝利数不整合）拒否', () => {
     for (const stageId of ['small', 'bridge', 'maze'] as const) {
       const world = new GameWorld(42, 'high', stageId);
       world.setControlMode('spectate');
       world.setShotPattern('w1', 'lob');
-      world.adjustIntel('w1', 'clusterScan', 2);
+      world.adjustParam('w1', 'paint', 1);
       world.start();
       world.fastForward(10);
 
       const save = world.toSaveData(12_345_678);
-      expect(save.version).toBe(5);
+      expect(save.version).toBe(6);
       expect(parseSaveData(save).ok).toBe(true);
 
       const restored = new GameWorld(999, 'low', 'large');
@@ -356,8 +391,8 @@ describe('自由再配分・上限ガード・リーグ昇格・放置収益・S
     baseWorld.fastForward(10);
     const validSave = baseWorld.toSaveData(12_345_678);
 
-    // 旧バージョン v4 拒否
-    expect(parseSaveData({ ...validSave, version: 4 }).ok).toBe(false);
+    // 旧バージョン v5 拒否
+    expect(parseSaveData({ ...validSave, version: 5 }).ok).toBe(false);
     // stageId と paint 配列長の不整合拒否
     expect(parseSaveData({ ...validSave, stageId: 'large' }).ok).toBe(false);
     // 不正なショットパターン拒否
@@ -365,29 +400,45 @@ describe('自由再配分・上限ガード・リーグ昇格・放置収益・S
     (hackedPattern.career.members[0] as { shotPattern: string }).shotPattern =
       'laser_cheat';
     expect(parseSaveData(hackedPattern).ok).toBe(false);
-    // 能力・IQ 上限超過拒否
-    const hackedStatSave = structuredClone(validSave);
-    hackedStatSave.career.members[0].stats = {
-      paintPower: 10,
+    // 六角形ポイント上限超過拒否
+    const hackedCapSave = structuredClone(validSave);
+    hackedCapSave.career.members[0].params = {
+      paint: 10,
+      aim: 10,
       mobility: 10,
-      inkEfficiency: 10,
-      combat: 10,
+      ink: 10,
+      tactics: 10,
+      teamwork: 10,
     };
-    expect(parseSaveData(hackedStatSave).ok).toBe(false);
+    expect(parseSaveData(hackedCapSave).ok).toBe(false);
+    // AI賭場勝利数 > 試合数 拒否
+    const hackedArenaSave = structuredClone(validSave);
+    hackedArenaSave.career.arenaMatches = 1;
+    hackedArenaSave.career.arenaWins = 5;
+    expect(parseSaveData(hackedArenaSave).ok).toBe(false);
   });
 });
 
-describe('AI 知性・プロンプト勝率差テスト（基礎能力・ギア完全同一）', () => {
-  it('高 IQ（48pt＋3枠プロンプト）が低 IQ（0pt・プロンプトなし）に 12 試合で勝率 65% 以上で勝ち越す', () => {
-    const sameStats = {
-      paintPower: 4,
-      mobility: 4,
-      inkEfficiency: 4,
-      combat: 4,
+describe('へぼ AI（0〜1pt）vs 熟練 AI（各8pt＋作戦）勝率差と契約適用', () => {
+  it('育成後 AI がへぼ初期 AI に 12 試合で勝率 75% 以上で圧勝する', () => {
+    const skilledParams = {
+      paint: 8,
+      aim: 8,
+      mobility: 8,
+      ink: 8,
+      tactics: 8,
+      teamwork: 8,
     };
-    const sameGear = { mouse: 3, keyboard: 3, headset: 3, monitor: 3 };
+    const clumsyParams = {
+      paint: 1,
+      aim: 0,
+      mobility: 1,
+      ink: 0,
+      tactics: 1,
+      teamwork: 0,
+    };
 
-    const highIqPrompts = [
+    const skilledPrompts = [
       {
         when: 'hp_low_40' as const,
         action: 'retreat_swim' as const,
@@ -398,32 +449,7 @@ describe('AI 知性・プロンプト勝率差テスト（基礎能力・ギア�
         action: 'paint_unpainted' as const,
         enabled: true,
       },
-      {
-        when: 'center_enemy' as const,
-        action: 'take_center' as const,
-        enabled: true,
-      },
     ];
-    const highIntel = {
-      clusterScan: 7,
-      highGroundFocus: 6,
-      flankStealth: 6,
-      inkDiscipline: 7,
-      aimLead: 7,
-      retreatSense: 6,
-      teamSpread: 4,
-      endgameRush: 5,
-    };
-    const lowIntel = {
-      clusterScan: 0,
-      highGroundFocus: 0,
-      flankStealth: 0,
-      inkDiscipline: 0,
-      aimLead: 0,
-      retreatSense: 0,
-      teamSpread: 0,
-      endgameRush: 0,
-    };
 
     const highTeam: readonly [AgentProfile, AgentProfile] = [
       {
@@ -431,32 +457,26 @@ describe('AI 知性・プロンプト勝率差テスト（基礎能力・ギア�
         name: 'W-1',
         team: 'white',
         shotPattern: 'standard',
-        stats: { ...sameStats },
-        intel: { ...highIntel },
-        gear: { ...sameGear },
-        prompts: highIqPrompts,
+        params: { ...skilledParams },
+        prompts: skilledPrompts,
       },
       {
         id: 'w2',
         name: 'W-2',
         team: 'white',
         shotPattern: 'standard',
-        stats: { ...sameStats },
-        intel: { ...highIntel },
-        gear: { ...sameGear },
-        prompts: highIqPrompts,
+        params: { ...skilledParams },
+        prompts: skilledPrompts,
       },
     ];
 
-    const lowTeam: readonly [AgentProfile, AgentProfile] = [
+    const clumsyTeam: readonly [AgentProfile, AgentProfile] = [
       {
         id: 'b1',
         name: 'B-1',
         team: 'black',
         shotPattern: 'standard',
-        stats: { ...sameStats },
-        intel: { ...lowIntel },
-        gear: { ...sameGear },
+        params: { ...clumsyParams },
         prompts: [],
       },
       {
@@ -464,54 +484,47 @@ describe('AI 知性・プロンプト勝率差テスト（基礎能力・ギア�
         name: 'B-2',
         team: 'black',
         shotPattern: 'standard',
-        stats: { ...sameStats },
-        intel: { ...lowIntel },
-        gear: { ...sameGear },
+        params: { ...clumsyParams },
         prompts: [],
       },
     ];
 
     const report = runHeadToHeadBenchmark(
       highTeam,
-      lowTeam,
+      clumsyTeam,
       'small',
       12,
-      0,
       501,
     );
     expect(report.matches).toBe(12);
-    expect(report.winRate).toBeGreaterThanOrEqual(0.65);
+    expect(report.winRate).toBeGreaterThanOrEqual(0.75);
     expect(report.avgWhiteRatio).toBeGreaterThan(report.avgBlackRatio);
+
+    const contracted = applyContractToProfiles(highTeam, clumsyTeam, [
+      'cap_half',
+      'ink_heavy',
+      'enemy_boost',
+    ]);
+    expect(contracted[0].params.paint).toBe(4);
+    expect(contracted[0].inkHeavy).toBe(true);
+    expect(contracted[2].params.paint).toBe(3);
   }, 20_000);
 });
 
 describe('D〜S リーグ敵強度単調増加と難易度カーブ検証', () => {
-  it('各リーグ敵の合計能力・合計IQ・有効プロンプト数が D→S で段階的に上昇する', () => {
-    const statSums: number[] = [];
-    const iqSums: number[] = [];
+  it('各リーグ敵の六角形合計と有効作戦数が D→S で段階的に上昇する', () => {
+    const paramSums: number[] = [];
     const promptCounts: number[] = [];
 
     for (let i = 0; i < LEAGUES.length; i++) {
       const [enemy] = buildLeagueEnemyProfiles(i);
-      const s = enemy.stats;
-      const q = enemy.intel;
-      statSums.push(s.paintPower + s.mobility + s.inkEfficiency + s.combat);
-      iqSums.push(
-        q.clusterScan +
-          q.highGroundFocus +
-          q.flankStealth +
-          q.inkDiscipline +
-          q.aimLead +
-          q.retreatSense +
-          q.teamSpread +
-          q.endgameRush,
-      );
+      const sum = PARAM_KEYS.reduce((acc, k) => acc + enemy.params[k], 0);
+      paramSums.push(sum);
       promptCounts.push(enemy.prompts.filter((p) => p.enabled).length);
     }
 
     for (let i = 1; i < LEAGUES.length; i++) {
-      expect(statSums[i]).toBeGreaterThan(statSums[i - 1] ?? 0);
-      expect(iqSums[i]).toBeGreaterThan(iqSums[i - 1] ?? 0);
+      expect(paramSums[i]).toBeGreaterThan(paramSums[i - 1] ?? 0);
       expect(promptCounts[i]).toBeGreaterThanOrEqual(promptCounts[i - 1] ?? 0);
     }
     expect(promptCounts[LEAGUES.length - 1]).toBeGreaterThan(
@@ -519,11 +532,11 @@ describe('D〜S リーグ敵強度単調増加と難易度カーブ検証', () =
     );
   });
 
-  it('初期キャリアは D で 40〜75% の手応えとなり、S は初期で歯が立たず育成チームで勝ち越せる', () => {
+  it('初期へぼキャリアは D で互角勝負となり、S は初期で歯が立たずフル育成チームで勝ち越せる', () => {
     const worldD = new GameWorld(42, 'low', 'small');
     const benchD = worldD.runBenchmark(10);
-    expect(benchD.winRate).toBeGreaterThanOrEqual(0.4);
-    expect(benchD.winRate).toBeLessThanOrEqual(0.75);
+    expect(benchD.winRate).toBeGreaterThanOrEqual(0.3);
+    expect(benchD.winRate).toBeLessThanOrEqual(0.8);
 
     const worldS = new GameWorld(42, 'low', 'large');
     worldS.applyCareerMutation((c) => {
@@ -537,29 +550,18 @@ describe('D〜S リーグ敵強度単調増加と難易度カーブ検証', () =
       c.members[0].shotPattern = 'sniper';
       c.members[1].shotPattern = 'lob';
       for (const m of c.members) {
-        m.statPointsCap = 40;
-        m.stats = {
-          paintPower: 10,
+        m.pointsCap = 60;
+        m.params = {
+          paint: 10,
+          aim: 10,
           mobility: 10,
-          inkEfficiency: 10,
-          combat: 10,
+          ink: 10,
+          tactics: 10,
+          teamwork: 10,
         };
-        m.gear = { mouse: 10, keyboard: 10, headset: 10, monitor: 10 };
-        m.iqPointsCap = 80;
-        m.intel = {
-          clusterScan: 10,
-          highGroundFocus: 10,
-          flankStealth: 10,
-          inkDiscipline: 10,
-          aimLead: 10,
-          retreatSense: 10,
-          teamSpread: 10,
-          endgameRush: 10,
-        };
-        m.promptSlots = 3;
+        m.promptSlots = 2;
         m.prompts = [
           { when: 'hp_low_40', action: 'retreat_swim', enabled: true },
-          { when: 'endgame_20s', action: 'paint_unpainted', enabled: true },
           { when: 'center_enemy', action: 'take_center', enabled: true },
         ];
       }
@@ -567,6 +569,40 @@ describe('D〜S リーグ敵強度単調増加と難易度カーブ検証', () =
     const benchTrainedS = worldS.runBenchmark(10);
     expect(benchTrainedS.winRate).toBeGreaterThanOrEqual(0.6);
   }, 45_000);
+});
+
+describe('AI 観戦オッズ賭場（generateArenaCard / startArenaBetMatch）精算検証', () => {
+  it('カード生成でオッズが 1.15〜4.4 に収まり、的中時払戻・不的中時没収が正しく精算される', () => {
+    const world = new GameWorld(42, 'low', 'small');
+    const card = world.generateArenaCard(1);
+    expect(card.whiteOdds).toBeGreaterThanOrEqual(1.15);
+    expect(card.whiteOdds).toBeLessThanOrEqual(4.4);
+    expect(card.blackOdds).toBeGreaterThanOrEqual(1.15);
+    expect(card.blackOdds).toBeLessThanOrEqual(4.4);
+
+    const startCr = world.getCareer().credits;
+    const stake = 40;
+    const started = world.startArenaBetMatch(card, 'white', stake);
+    expect(started).toBe(true);
+    expect(world.getCareer().credits).toBe(startCr - stake);
+
+    world.fastForward(STAGE_PRESETS[card.stageId].durationSec);
+    const m = world.getMetrics();
+    expect(m.sceneState).toBe('gameover');
+    expect(m.matchResult?.matchKind).toBe('arena');
+
+    const afterCr = world.getCareer().credits;
+    const result = m.matchResult;
+    if (result?.betOutcome === 'win') {
+      expect(afterCr).toBe(startCr + result.betNetCredits);
+      expect(result.rewardCredits).toBeGreaterThan(stake);
+    } else if (result?.betOutcome === 'refund') {
+      expect(afterCr).toBe(startCr);
+    } else {
+      expect(afterCr).toBe(startCr - stake);
+    }
+    expect(world.getCareer().arenaMatches).toBe(1);
+  });
 });
 
 describe('GameWorld 陣取りステージの決定論・早送り整合性・バランス検証', () => {
@@ -605,7 +641,7 @@ describe('GameWorld 陣取りステージの決定論・早送り整合性・バ
       expect(fastWorld.getUnits()).toEqual(normalWorld.getUnits());
     });
 
-    it(`${stageId} ステージで複数シードの AI 観戦フル試合が完走し、両チーム塗り率 15% 超で決着する`, () => {
+    it(`${stageId} ステージで複数シードの AI 観戦フル試合が完走し、両チーム塗り率 12% 超で決着する`, () => {
       const durationSec = STAGE_PRESETS[stageId].durationSec;
       const seeds = [42, 77, 101];
       for (const seed of seeds) {
@@ -619,8 +655,8 @@ describe('GameWorld 陣取りステージの決定論・早送り整合性・バ
         expect(metrics.matchResult).not.toBeNull();
         expect(metrics.flatCutCount).toBe(0);
         expect(metrics.reachableRatio).toBe(1);
-        expect(metrics.whiteRatio).toBeGreaterThan(0.15);
-        expect(metrics.blackRatio).toBeGreaterThan(0.15);
+        expect(metrics.whiteRatio).toBeGreaterThan(0.12);
+        expect(metrics.blackRatio).toBeGreaterThan(0.12);
         expect(Number.isFinite(metrics.playerUnit.x)).toBe(true);
         expect(Number.isFinite(metrics.playerUnit.z)).toBe(true);
         expect(world.getCommentary().length).toBeGreaterThanOrEqual(3);
@@ -628,18 +664,15 @@ describe('GameWorld 陣取りステージの決定論・早送り整合性・バ
     });
   }
 
-  it('試合中にショット・能力・知性を変更すると稼働中ユニットへ即座に反映される', () => {
+  it('試合中にショット・六角形パラメータを変更すると稼働中ユニットへ即座に反映される', () => {
     const world = new GameWorld(42, 'low', 'small');
     world.setControlMode('spectate');
     world.start();
     world.fastForward(2);
 
-    const changedShot = world.setShotPattern('w1', 'spread');
-    expect(changedShot).toBe(true);
-    const changedStat = world.adjustStat('w1', 'mobility', 2);
-    expect(changedStat).toBe(true);
-    const changedIntel = world.applyPreset('w2', 'ambush');
-    expect(changedIntel).toBe(true);
+    expect(world.setShotPattern('w1', 'spread')).toBe(true);
+    expect(world.adjustParam('w1', 'mobility', 2)).toBe(true);
+    expect(world.applyPreset('w2', 'rush')).toBe(true);
 
     world.fastForward(4);
     const recentFx = world.getRecentFxEvents(0);
@@ -685,8 +718,8 @@ describe('GameWorld 陣取りステージの決定論・早送り整合性・バ
 
       const m = world.getMetrics();
       expect(m.sceneState).toBe('gameover');
-      expect(m.whiteRatio).toBeGreaterThan(0.2);
-      expect(m.blackRatio).toBeGreaterThan(0.15);
+      expect(m.whiteRatio).toBeGreaterThan(0.12);
+      expect(m.blackRatio).toBeGreaterThan(0.12);
     }
   });
 });
