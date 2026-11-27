@@ -79,6 +79,7 @@ flowchart LR
   m_src_ui_inputController_ts --> m_src_core_battleAi_ts
   m_src_ui_quickTuneDock_ts --> m_src_config_constants_ts
   m_src_ui_quickTuneDock_ts --> m_src_core_progression_ts
+  m_src_ui_quickTuneDock_ts --> m_src_core_stateMachine_ts
   m_src_ui_quickTuneDock_ts --> m_src_core_world_ts
   m_src_ui_quickTuneDock_ts --> m_src_ui_radarChart_ts
   m_src_ui_radarChart_ts --> m_src_core_progression_ts

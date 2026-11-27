@@ -90,10 +90,12 @@ function bootstrap(): void {
   let quickDockUserOverride: boolean | null = null;
   let currentArenaCard: ArenaCard | null = null;
 
-  const resolveDockOpen = (mode: ControlMode): boolean =>
-    quickDockUserOverride !== null
+  const resolveDockOpen = (mode: ControlMode, matchKind: string): boolean => {
+    if (matchKind === 'arena') return false;
+    return quickDockUserOverride !== null
       ? quickDockUserOverride
       : mode === 'spectate';
+  };
 
   const getOrCreateArenaCard = (): ArenaCard => {
     if (!currentArenaCard) {
@@ -238,6 +240,21 @@ function bootstrap(): void {
     return report;
   };
 
+  const toggleStageCycle = (): void => {
+    const currentIdx = STAGE_IDS.indexOf(world.getStageId());
+    const nextStage = STAGE_IDS[(currentIdx + 1) % STAGE_IDS.length] ?? 'large';
+    const wasTitle = world.sceneGraph.getState() === 'title';
+    applyStage(nextStage, !wasTitle);
+    hud.showToast(`場: ${STAGE_PRESETS[nextStage].shortLabel}`);
+  };
+
+  const toggleControlModeCycle = (): void => {
+    const nextMode: ControlMode =
+      world.getMetrics().controlMode === 'manual' ? 'spectate' : 'manual';
+    applyControlMode(nextMode);
+    hud.showToast(nextMode === 'spectate' ? 'AI観戦モード' : '手動TPSモード');
+  };
+
   const hud = new HudController(
     appEl,
     {
@@ -259,53 +276,8 @@ function bootstrap(): void {
       onSelectStage: (stageId) => {
         applyStage(stageId, false);
       },
-      onToggleStage: () => {
-        const currentIdx = STAGE_IDS.indexOf(world.getStageId());
-        const nextStage =
-          STAGE_IDS[(currentIdx + 1) % STAGE_IDS.length] ?? 'large';
-        const wasTitle = world.sceneGraph.getState() === 'title';
-        applyStage(nextStage, !wasTitle);
-        hud.showToast(`ステージ: ${STAGE_PRESETS[nextStage].shortLabel}`);
-      },
       onLoadSaved: () => {
         loadFromStorage();
-      },
-      onToggleControlMode: () => {
-        const nextMode: ControlMode =
-          world.getMetrics().controlMode === 'manual' ? 'spectate' : 'manual';
-        applyControlMode(nextMode);
-        hud.showToast(
-          nextMode === 'spectate' ? 'AI観戦モード' : '手動TPSモード',
-        );
-      },
-      onToggleSimSpeed: () => {
-        applySimSpeed(nextSimSpeed(world.getMetrics().simSpeed));
-      },
-      onToggleQuality: () => {
-        applyQuality(world.quality === 'high' ? 'low' : 'high');
-      },
-      onToggleSound: () => {
-        soundEngine.unlock();
-        const nextSound = !world.soundEnabled;
-        applySoundEnabled(nextSound);
-        hud.showToast(nextSound ? '音: ON' : '音: OFF');
-      },
-      onToggleQuickDock: () => {
-        const currentOpen = resolveDockOpen(world.getMetrics().controlMode);
-        quickDockUserOverride = !currentOpen;
-        syncVisuals();
-      },
-      onTogglePause: () => {
-        const state = world.sceneGraph.getState();
-        if (state === 'playing') {
-          world.pause();
-        } else if (state === 'paused') {
-          world.resume();
-        }
-        syncVisuals();
-      },
-      onSave: () => {
-        saveToStorage();
       },
       onRematch: () => {
         startRematch();
@@ -334,7 +306,7 @@ function bootstrap(): void {
     },
     isManualPlaying: () => {
       const m = world.getMetrics();
-      const dockOpen = resolveDockOpen(m.controlMode);
+      const dockOpen = resolveDockOpen(m.controlMode, m.matchKind);
       if (dockOpen) return false;
       return m.sceneState === 'playing' && m.controlMode === 'manual';
     },
@@ -415,6 +387,31 @@ function bootstrap(): void {
       if (ok) syncVisuals();
       return ok;
     },
+    onToggleControlMode: toggleControlModeCycle,
+    onToggleSimSpeed: () => {
+      applySimSpeed(nextSimSpeed(world.getMetrics().simSpeed));
+    },
+    onToggleStage: toggleStageCycle,
+    onToggleQuality: () => {
+      applyQuality(world.quality === 'high' ? 'low' : 'high');
+    },
+    onToggleSound: () => {
+      soundEngine.unlock();
+      const nextSound = !world.soundEnabled;
+      applySoundEnabled(nextSound);
+      hud.showToast(nextSound ? '音: ON' : '音: OFF');
+    },
+    onTogglePause: () => {
+      const state = world.sceneGraph.getState();
+      if (state === 'playing') {
+        world.pause();
+      } else if (state === 'paused') {
+        world.resume();
+      }
+      syncVisuals();
+    },
+    onSave: saveToStorage,
+    onRematch: startRematch,
     onToggleOpen: (open) => {
       quickDockUserOverride = open;
       syncVisuals();
@@ -440,16 +437,22 @@ function bootstrap(): void {
   const syncDockAndInsets = (
     metrics: ReturnType<typeof world.getMetrics>,
   ): void => {
-    const dockOpen = resolveDockOpen(metrics.controlMode);
-    const dockSceneVisible =
-      metrics.sceneState === 'playing' && metrics.matchKind !== 'arena';
-    const collapsedBarVisible =
-      dockSceneVisible && metrics.controlMode === 'spectate';
+    const inActiveMatch =
+      metrics.sceneState === 'playing' || metrics.sceneState === 'paused';
+    const dockOpen = resolveDockOpen(metrics.controlMode, metrics.matchKind);
 
-    quickDock.setState(dockOpen, dockSceneVisible, collapsedBarVisible);
-    hud.setQuickDockOpen(dockSceneVisible && dockOpen);
+    quickDock.setState(dockOpen, inActiveMatch, inActiveMatch);
+    quickDock.updateControls({
+      controlMode: metrics.controlMode,
+      simSpeed: metrics.simSpeed,
+      quality: metrics.quality,
+      soundEnabled: world.soundEnabled,
+      stageId: metrics.stageId,
+      sceneState: metrics.sceneState,
+      matchKind: metrics.matchKind,
+    });
     hud.setDockFeedSuppressed(
-      dockSceneVisible && dockOpen && window.innerWidth < 900,
+      inActiveMatch && dockOpen && window.innerWidth < 900,
     );
 
     const allowTouch =
@@ -458,11 +461,11 @@ function bootstrap(): void {
       !dockOpen;
     input.setTouchVisible(allowTouch);
 
-    if (dockSceneVisible && metrics.controlMode === 'spectate') {
+    if (inActiveMatch && metrics.controlMode === 'spectate') {
       if (window.innerWidth < 900) {
         renderer.setOverviewInsets(0, dockOpen ? 0.36 : 0.06);
       } else {
-        renderer.setOverviewInsets(dockOpen ? 0.14 : 0, 0);
+        renderer.setOverviewInsets(dockOpen ? 0.15 : 0, 0);
       }
     } else {
       renderer.setOverviewInsets(0, 0);
@@ -472,7 +475,6 @@ function bootstrap(): void {
   const syncVisuals = (): void => {
     const metrics = world.getMetrics();
     syncDockAndInsets(metrics);
-    hud.setSoundEnabled(world.soundEnabled);
     renderer.sync(world);
     hud.update(metrics, world.getCommentary(), computeGoalRelAngleRad(metrics));
     if (renderEnabled) {
@@ -589,7 +591,10 @@ function bootstrap(): void {
     const clampedDt = Math.min(Math.max(0, rawDt), maxDt);
 
     const beforeMetrics = world.getMetrics();
-    const dockOpenBefore = resolveDockOpen(beforeMetrics.controlMode);
+    const dockOpenBefore = resolveDockOpen(
+      beforeMetrics.controlMode,
+      beforeMetrics.matchKind,
+    );
     if (
       beforeMetrics.sceneState === 'playing' &&
       beforeMetrics.controlMode === 'manual' &&

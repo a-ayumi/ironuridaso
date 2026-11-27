@@ -68,6 +68,11 @@
   - `maze`(20x20/90s) seed 42: `elapsed=7.7667s`（白 `26.8%` vs 黒 `15.2%`, winner=`white`, `maze_goal`, `reach=1`, `flatCut=0`）
   - `benchmark(10)`（D ルーキー）: `7勝/10戦（勝率 70%、平均白 51.2% vs 黒 40.0%）`
   - `quickMatch(2)`: `2勝2戦`、`+240 CR` / `+40 PT`
+- （2026-11-27 / Stage G 試合中操作修正＆下部バー集約）
+  - 60fps ループ中の不要な DOM 再構築を差分シグネチャで抑止し、試合中も育成 +/-・弾種・倍速・設定・タブのクリックが通るよう修正。上部操作ボタンを下部常設 1 行バー（`.dock-tabbar`＋上開き/下開き設定ポップオーバー）へ統合し、上部 HUD はスコア専用（クリック透過）に整理。
+  - `verify:errors`: 試合中 `requestAnimationFrame` 下の実クリック（育成 +1 / W-2 3拡散 / 倍速 2x->4x / 設定ポップオーバー / 3タブ切替）＋10試合ベンチマーク (`winRate=70%`) でコンソール・WebGL エラー 0 件。
+  - `verify:fast`: `verify:security` 45件違反 0 / `typecheck` 0 / `lint` 30ファイル 0 / `depcruise` 20モジュール 51依存違反 0 / `vitest` **24/24 通過**。
+  - `verify:smoke` / `verify:save` / `verify:capture`: 全5ステージ到達率 100%・D リーグ 5/10勝・`quickMatch(2)` +200CR・賭場精算確認、v7 復元・改ざん拒否 (`elapsed=20.2s, white=127, black=178`)、PC 2枚＋スマホ 4枚の直接目視確認完了。
 - （2026-11-26 / Stage E）`verify:capture`: 迷路 TPS（ゴール正面コンパス＆二重迷路壁＆距離バー）・クイック調整ドック（作戦 ON/OFF チップ追加後）・管理画面の PC(1280x800) / モバイル(390x844) 計 6 枚を直接目視確認（見切れ・重なりゼロ）
 - （2026-11-26 / Stage D）`verify:save`: v5 `large` IQ/ショット再配分・プロンプト・盤面復元完全一致（`elapsed=20.2s`, `white=203`, `black=219`）および上限超過・旧版・破損 JSON 拒否を確認
 - （2026-11-26 / Stage D）`verify:errors`: 全 5 ステージ・モード・画質・倍速・ショット切替・クイック調整ドック・管理パネル 3 タブ・10 試合ベンチマーク（勝率 100%）でコンソール・WebGL エラー 0 件

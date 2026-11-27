@@ -153,15 +153,15 @@ body {
   border: 1px solid var(--color-crosshair-outline);
 }
 
-/* 上部ミニマルステータスバー */
+/* 上部ミニマルスコアバー（操作要素なし・クリック透過） */
 .hud-topbar {
-  pointer-events: auto;
+  pointer-events: none;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-xs) var(--space-sm);
-  padding: 6px 10px;
+  padding: 5px 10px;
   background: var(--color-surface-glass);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -346,15 +346,9 @@ body {
 }
 
 /* コントロールボタン群 */
-.hud-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
 .hud-button {
   appearance: none;
+  touch-action: manipulation;
   border: 1px solid var(--color-border);
   background: var(--color-surface-elevated);
   color: var(--color-text);
@@ -398,47 +392,7 @@ body {
   background: var(--color-surface-active);
 }
 
-.hud-button-league {
-  font-family: var(--font-mono);
-  border-color: var(--color-border-strong);
-  background: var(--color-pill-strong);
-  color: var(--color-text);
-}
-
-.hud-button-hidden {
-  display: none;
-}
-
-/* 設定ポップオーバー＆賭けチケット */
-.hud-settings-wrap {
-  position: relative;
-}
-
-.hud-settings-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  min-width: 136px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-  padding: var(--space-sm);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-card);
-  z-index: 20;
-}
-
-.hud-settings-popover-hidden {
-  display: none;
-}
-
-.hud-settings-popover .hud-button {
-  width: 100%;
-  text-align: left;
-}
-
+/* 賭けチケット（観戦中に下部バー上側へ表示） */
 .hud-bet-ticket {
   align-self: flex-start;
   pointer-events: auto;
@@ -882,10 +836,10 @@ body {
 /* 統合コマンドパネル（PC: 右ドック / スマホ: 画面下ボトムシート） */
 .quick-dock {
   position: absolute;
-  top: 60px;
+  top: 56px;
   right: var(--space-sm);
-  width: 304px;
-  max-height: calc(100vh - 72px);
+  width: 348px;
+  max-height: calc(100vh - 68px);
   pointer-events: auto;
   display: flex;
   flex-direction: column;
@@ -895,7 +849,7 @@ body {
   box-shadow: var(--shadow-panel);
   backdrop-filter: blur(12px);
   z-index: 9;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .quick-dock-hidden {
@@ -906,15 +860,17 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-xs);
+  gap: 4px;
   padding: 5px 7px;
   background: var(--color-surface-deep);
   border-bottom: 1px solid var(--color-border);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
   flex-shrink: 0;
 }
 
 .quick-dock-collapsed .dock-tabbar {
   border-bottom: none;
+  border-radius: var(--radius-md);
 }
 
 .dock-tabs-group {
@@ -925,11 +881,12 @@ body {
 
 .dock-tab-btn {
   appearance: none;
+  touch-action: manipulation;
   border: 1px solid var(--color-border);
   background: var(--color-pill-bg);
   color: var(--color-text-muted);
   border-radius: var(--radius-xs);
-  padding: 4px 9px;
+  padding: 4px 8px;
   font-family: inherit;
   font-size: 11px;
   font-weight: 700;
@@ -955,18 +912,19 @@ body {
 .dock-bar-right {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
 
 .dock-cr-badge {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   color: var(--color-text);
-  padding: 2px 6px;
+  padding: 2px 5px;
   border-radius: var(--radius-xs);
   background: var(--color-pill-strong);
   border: 1px solid var(--color-border);
+  white-space: nowrap;
 }
 
 .dock-collapse-btn {
@@ -982,6 +940,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
 }
 
 .quick-dock-collapsed .dock-body {
@@ -1003,6 +962,7 @@ body {
 
 .quick-dock-btn {
   appearance: none;
+  touch-action: manipulation;
   border: 1px solid var(--color-border);
   background: var(--color-surface-elevated);
   color: var(--color-text-muted);
@@ -1033,6 +993,37 @@ body {
 
 .quick-dock-btn-active:hover:not(:disabled) {
   color: var(--color-accent-text);
+}
+
+/* 下部バー内設定ポップオーバー */
+.dock-settings-wrap {
+  position: relative;
+}
+
+.dock-settings-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 136px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+  z-index: 25;
+}
+
+.dock-settings-popover-hidden {
+  display: none;
+}
+
+.dock-settings-popover .quick-dock-btn {
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
 }
 
 .quick-dock-remain {
@@ -1116,8 +1107,9 @@ body {
 }
 
 .quick-param-step {
-  padding: 1px 5px;
-  min-width: 18px;
+  padding: 2px 5px;
+  min-width: 20px;
+  min-height: 20px;
   line-height: 1.2;
   text-align: center;
 }
@@ -1315,6 +1307,10 @@ body {
 
 /* モバイル・狭幅（390x844 メイン 1行バー + 下部密着シート） */
 @media (max-width: 899px) {
+  .hud-bottom {
+    padding-bottom: 42px;
+  }
+
   .quick-dock {
     position: fixed;
     top: auto;
@@ -1335,6 +1331,28 @@ body {
   .quick-dock-collapsed {
     height: auto;
     max-height: none;
+  }
+
+  .dock-tabbar,
+  .quick-dock-collapsed .dock-tabbar {
+    padding: 5px 6px;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+
+  .dock-body {
+    border-radius: 0;
+  }
+
+  .dock-tab-btn,
+  .dock-bar-right .quick-dock-btn {
+    padding: 4px 6px;
+    font-size: 10px;
+  }
+
+  .dock-settings-popover {
+    top: auto;
+    bottom: calc(100% + 6px);
+    right: 0;
   }
 
   .hud-topbar {
@@ -1369,11 +1387,6 @@ body {
   .hud-ink-track {
     width: 30px;
   }
-
-  .hud-controls {
-    flex-wrap: nowrap;
-    gap: 3px;
-  }
 }
 
 @media (max-width: 640px), (pointer: coarse) {
@@ -1390,11 +1403,6 @@ body {
   .hud-root {
     padding: 6px;
     gap: 4px;
-  }
-
-  .hud-controls .hud-button {
-    padding: 4px 6px;
-    font-size: 10px;
   }
 
   .hud-card {

@@ -1,9 +1,4 @@
-import {
-  type ControlMode,
-  STAGE_IDS,
-  STAGE_PRESETS,
-  type StageId,
-} from '../config/constants';
+import { STAGE_IDS, STAGE_PRESETS, type StageId } from '../config/constants';
 import type { CommentaryEvent, MatchResult, WorldMetrics } from '../core/world';
 import type { DockTab } from './quickTuneDock';
 
@@ -12,15 +7,7 @@ export interface HudCallbacks {
   onStartSpectate: () => void;
   onOpenManager: (tab?: DockTab) => void;
   onSelectStage: (stageId: StageId) => void;
-  onToggleStage: () => void;
   onLoadSaved: () => void;
-  onToggleControlMode: () => void;
-  onToggleSimSpeed: () => void;
-  onToggleQuality: () => void;
-  onToggleSound: () => void;
-  onToggleQuickDock: () => void;
-  onTogglePause: () => void;
-  onSave: () => void;
   onRematch: () => void;
   onFastFinishArena: () => void;
 }
@@ -56,7 +43,7 @@ function formatClearReason(result: MatchResult): string {
 }
 
 /**
- * 重複要素を省いたスマホ 1 行トップバー対応の白黒ミニマル HUD。
+ * 上部ボタンを排除した純粋スコアボード・白黒ミニマル HUD。
  */
 export class HudController {
   private readonly root: HTMLElement;
@@ -76,17 +63,6 @@ export class HudController {
   private readonly inkMeterEl: HTMLElement;
   private readonly inkFillBar: HTMLElement;
   private readonly inkTextVal: HTMLElement;
-
-  private readonly modeBtn: HTMLButtonElement;
-  private readonly speedBtn: HTMLButtonElement;
-  private readonly quickDockBtn: HTMLButtonElement;
-  private readonly settingsBtn: HTMLButtonElement;
-  private readonly settingsPopover: HTMLElement;
-  private readonly stageBtn: HTMLButtonElement;
-  private readonly qualityBtn: HTMLButtonElement;
-  private readonly soundBtn: HTMLButtonElement;
-  private readonly pauseBtn: HTMLButtonElement;
-  private settingsOpen = false;
 
   private readonly betTicketEl: HTMLElement;
   private readonly betTicketTextEl: HTMLElement;
@@ -150,7 +126,7 @@ export class HudController {
     tickDot.className = 'hud-crosshair-dot';
     this.crosshairEl.append(tickTop, tickBottom, tickLeft, tickRight, tickDot);
 
-    // 1行スリムトップバー
+    // 上部 純粋スコアバー（ボタン類なし）
     const topbar = document.createElement('div');
     topbar.className = 'hud-topbar';
 
@@ -172,7 +148,7 @@ export class HudController {
     const whiteSwatch = document.createElement('span');
     whiteSwatch.className = 'hud-team-swatch hud-swatch-white';
     this.whitePctVal = document.createElement('span');
-    this.whitePctVal.textContent = '0.0';
+    this.whitePctVal.textContent = '0%';
     whiteReadout.append(whiteSwatch, this.whitePctVal);
 
     const turfTrack = document.createElement('div');
@@ -188,7 +164,7 @@ export class HudController {
     const blackReadout = document.createElement('div');
     blackReadout.className = 'hud-team-readout';
     this.blackPctVal = document.createElement('span');
-    this.blackPctVal.textContent = '0.0';
+    this.blackPctVal.textContent = '0%';
     const blackSwatch = document.createElement('span');
     blackSwatch.className = 'hud-team-swatch hud-swatch-black';
     blackReadout.append(this.blackPctVal, blackSwatch);
@@ -209,74 +185,12 @@ export class HudController {
     this.inkMeterEl.append(inkTrack, this.inkTextVal);
 
     statusRow.append(this.timerBox, turfWrap, this.inkMeterEl);
+    topbar.append(statusRow);
 
-    const controls = document.createElement('div');
-    controls.className = 'hud-controls';
+    // 下部エリア（AI賭場チケット + 1行ティッカー + トースト + タッチパッド）
+    this.bottomWrap = document.createElement('div');
+    this.bottomWrap.className = 'hud-bottom';
 
-    this.modeBtn = this.createButton(
-      '手動',
-      false,
-      callbacks.onToggleControlMode,
-    );
-    this.speedBtn = this.createButton('1x', false, callbacks.onToggleSimSpeed);
-    this.quickDockBtn = this.createButton(
-      '育成',
-      false,
-      callbacks.onToggleQuickDock,
-    );
-
-    const settingsWrap = document.createElement('div');
-    settingsWrap.className = 'hud-settings-wrap';
-    this.settingsBtn = this.createButton('設定', false, () => {
-      this.setSettingsOpen(!this.settingsOpen);
-    });
-
-    this.settingsPopover = document.createElement('div');
-    this.settingsPopover.className =
-      'hud-settings-popover hud-settings-popover-hidden';
-    this.stageBtn = this.createButton(
-      '地: 大(90s)',
-      false,
-      callbacks.onToggleStage,
-    );
-    this.qualityBtn = this.createButton(
-      '画質: 高',
-      false,
-      callbacks.onToggleQuality,
-    );
-    this.soundBtn = this.createButton('音: ON', false, callbacks.onToggleSound);
-    this.pauseBtn = this.createButton(
-      '一時停止',
-      false,
-      callbacks.onTogglePause,
-    );
-    const saveBtn = this.createButton('保存', false, () => {
-      callbacks.onSave();
-      this.setSettingsOpen(false);
-    });
-    const rematchBtn = this.createButton('再戦', false, () => {
-      callbacks.onRematch();
-      this.setSettingsOpen(false);
-    });
-    this.settingsPopover.append(
-      this.stageBtn,
-      this.qualityBtn,
-      this.soundBtn,
-      this.pauseBtn,
-      saveBtn,
-      rematchBtn,
-    );
-    settingsWrap.append(this.settingsBtn, this.settingsPopover);
-
-    controls.append(
-      this.modeBtn,
-      this.speedBtn,
-      this.quickDockBtn,
-      settingsWrap,
-    );
-    topbar.append(statusRow, controls);
-
-    // AI賭場チケット（観戦中のみ表示）
     this.betTicketEl = document.createElement('div');
     this.betTicketEl.className = 'hud-bet-ticket hud-bet-ticket-hidden';
     this.betTicketTextEl = document.createElement('span');
@@ -285,10 +199,6 @@ export class HudController {
       callbacks.onFastFinishArena();
     });
     this.betTicketEl.append(this.betTicketTextEl, this.betFastFinishBtn);
-
-    // 下部エリア
-    this.bottomWrap = document.createElement('div');
-    this.bottomWrap.className = 'hud-bottom';
 
     const bottomInfo = document.createElement('div');
     bottomInfo.className = 'hud-bottom-info';
@@ -308,7 +218,7 @@ export class HudController {
     this.tpsHintEl.className = 'hud-tps-hint hud-tps-hint-hidden';
     this.setPointerLocked(false);
 
-    this.bottomWrap.append(bottomInfo, this.tpsHintEl);
+    this.bottomWrap.append(this.betTicketEl, bottomInfo, this.tpsHintEl);
 
     // タイトルオーバーレイ
     this.titleOverlayEl = document.createElement('div');
@@ -359,7 +269,7 @@ export class HudController {
       false,
       callbacks.onStartManual,
     );
-    const titleArenaBtn = this.createButton('AI賭場', false, () => {
+    const titleArenaBtn = this.createButton('賭場', false, () => {
       callbacks.onOpenManager('arena');
     });
     this.titleLoadBtn = this.createButton(
@@ -480,18 +390,11 @@ export class HudController {
       this.mazeCompassEl,
       this.crosshairEl,
       topbar,
-      this.betTicketEl,
       this.bottomWrap,
       this.titleOverlayEl,
       this.resultOverlayEl,
     );
     container.appendChild(this.root);
-  }
-
-  private setSettingsOpen(open: boolean): void {
-    this.settingsOpen = open;
-    this.settingsBtn.classList.toggle('hud-button-active', open);
-    this.settingsPopover.classList.toggle('hud-settings-popover-hidden', !open);
   }
 
   private createButton(
@@ -526,15 +429,6 @@ export class HudController {
 
   getDockContainer(): HTMLElement {
     return this.root;
-  }
-
-  setSoundEnabled(enabled: boolean): void {
-    this.soundBtn.textContent = enabled ? '音: ON' : '音: OFF';
-    this.soundBtn.classList.toggle('hud-button-active', enabled);
-  }
-
-  setQuickDockOpen(open: boolean): void {
-    this.quickDockBtn.classList.toggle('hud-button-active', open);
   }
 
   setDockFeedSuppressed(suppressed: boolean): void {
@@ -597,34 +491,9 @@ export class HudController {
     );
 
     this.titleCareerStripEl.textContent = `${metrics.leagueName} (${metrics.leagueWins}/${metrics.leagueWinsRequired}) | ${metrics.credits} CR`;
-
-    this.stageBtn.textContent = `場: ${STAGE_PRESETS[metrics.stageId].shortLabel}`;
     for (const [id, btn] of this.titleStageButtons.entries()) {
       btn.classList.toggle('hud-stage-option-active', metrics.stageId === id);
     }
-
-    this.modeBtn.textContent = this.formatControlMode(metrics.controlMode);
-    this.modeBtn.classList.toggle(
-      'hud-button-active',
-      metrics.controlMode === 'spectate',
-    );
-    this.modeBtn.disabled = metrics.matchKind === 'arena';
-
-    // 観戦時は下部シートと重複するためトップバーから育成ボタンを隠す
-    this.quickDockBtn.classList.toggle(
-      'hud-button-hidden',
-      metrics.controlMode !== 'manual' || metrics.matchKind === 'arena',
-    );
-    this.quickDockBtn.disabled = metrics.matchKind === 'arena';
-
-    this.speedBtn.textContent = `${metrics.simSpeed}x`;
-    this.speedBtn.classList.toggle('hud-button-active', metrics.simSpeed > 1);
-    this.qualityBtn.textContent =
-      metrics.quality === 'high' ? '画質: 高' : '画質: 低';
-    this.pauseBtn.textContent =
-      metrics.sceneState === 'paused' ? '再開' : '一時停止';
-    this.pauseBtn.disabled =
-      metrics.sceneState !== 'playing' && metrics.sceneState !== 'paused';
 
     const showTicket =
       metrics.sceneState === 'playing' && metrics.activeBet !== null;
@@ -779,7 +648,7 @@ export class HudController {
     this.resultReplayBtn.textContent =
       result.matchKind === 'arena' ? '次カード' : 'もう1戦';
     this.resultMenuBtn.textContent =
-      result.matchKind === 'arena' ? 'AI賭場' : '育成・リーグ';
+      result.matchKind === 'arena' ? '賭場' : '育成・リーグ';
   }
 
   setHasSaved(hasSaved: boolean): void {
@@ -796,9 +665,5 @@ export class HudController {
       this.toastEl.classList.add('hud-status-toast-hidden');
       this.toastTimer = null;
     }, 2400);
-  }
-
-  private formatControlMode(mode: ControlMode): string {
-    return mode === 'spectate' ? '観戦' : '手動';
   }
 }

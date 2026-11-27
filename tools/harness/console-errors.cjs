@@ -114,6 +114,67 @@ async function main() {
       }
     }
 
+    // 試合中 60fps ループ進行下での実クリック検証（DOM再構築でタップが潰れないこと）
+    await page.waitForTimeout(200);
+    const beforePaint = await page.evaluate(
+      () => window.__game.career().members[0].params.paint,
+    );
+    await page.getByRole('button', { name: '塗りを上げる' }).click();
+    await waitFrames(page, 2);
+    const afterPaint = await page.evaluate(
+      () => window.__game.career().members[0].params.paint,
+    );
+    if (afterPaint !== beforePaint + 1) {
+      failures.push(
+        `試合中実クリックで育成+1が反映されていません (before=${beforePaint}, after=${afterPaint})`,
+      );
+    }
+
+    await page.getByRole('button', { name: 'W-2' }).click();
+    await waitFrames(page, 2);
+    await page.getByRole('button', { name: '3拡散' }).click();
+    await waitFrames(page, 2);
+    const w2Shot = await page.evaluate(
+      () => window.__game.career().members[1].shotPattern,
+    );
+    if (w2Shot !== 'spread') {
+      failures.push(
+        `試合中実クリックでW-2弾種切替が反映されていません (shot=${w2Shot})`,
+      );
+    }
+
+    const beforeSpeed = await page.evaluate(
+      () => window.__game.state().simSpeed,
+    );
+    await page.getByRole('button', { name: `${beforeSpeed}x` }).click();
+    await waitFrames(page, 2);
+    const clickedSpeed = await page.evaluate(
+      () => window.__game.state().simSpeed,
+    );
+    const expectedSpeed = beforeSpeed === 1 ? 2 : beforeSpeed === 2 ? 4 : 1;
+    if (clickedSpeed !== expectedSpeed) {
+      failures.push(
+        `下部バー実クリックで倍速切替が反映されていません (before=${beforeSpeed}, actual=${clickedSpeed})`,
+      );
+    }
+
+    await page.getByRole('button', { name: '設定' }).click();
+    await waitFrames(page, 2);
+    const settingsVisible = await page.evaluate(() => {
+      const pop = document.querySelector('.dock-settings-popover');
+      return Boolean(
+        pop && !pop.classList.contains('dock-settings-popover-hidden'),
+      );
+    });
+    if (!settingsVisible) {
+      failures.push('下部バー設定ポップオーバーが開きませんでした');
+    }
+
+    for (const tabLabel of ['リーグ', '賭場', '育成']) {
+      await page.getByRole('button', { name: tabLabel, exact: true }).click();
+      await waitFrames(page, 2);
+    }
+
     // 管理パネル 3 タブ開閉 + AI賭場カード + 10 試合ベンチマーク
     for (const tab of ['league', 'arena', 'roster']) {
       await page.evaluate((t) => {
