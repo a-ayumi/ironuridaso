@@ -9,6 +9,7 @@ export interface HudCallbacks {
   onSelectStage: (stageId: StageId) => void;
   onLoadSaved: () => void;
   onRematch: () => void;
+  onExitArena: () => void;
   onFastFinishArena: () => void;
 }
 
@@ -365,7 +366,7 @@ export class HudController {
     resultActions.className = 'hud-card-actions';
     this.resultReplayBtn = this.createButton('もう1戦', true, () => {
       if (this.lastResultMatchKind === 'arena') {
-        callbacks.onOpenManager('arena');
+        callbacks.onExitArena();
       } else {
         callbacks.onRematch();
       }
@@ -683,9 +684,9 @@ export class HudController {
         : `${metrics.leagueName} | ${metrics.credits}CR`;
 
     this.resultReplayBtn.textContent =
-      result.matchKind === 'arena' ? '次カード' : 'もう1戦';
+      result.matchKind === 'arena' ? '戻る' : 'もう1戦';
     this.resultMenuBtn.textContent =
-      result.matchKind === 'arena' ? '賭場' : '育成・リーグ';
+      result.matchKind === 'arena' ? 'もう1回賭ける' : '育成・リーグ';
   }
 
   setHasSaved(hasSaved: boolean): void {

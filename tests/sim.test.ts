@@ -569,6 +569,8 @@ describe('AI 観戦オッズ賭場（generateArenaCard / startArenaBetMatch）�
     const m = world.getMetrics();
     expect(m.sceneState).toBe('gameover');
     expect(m.matchResult?.matchKind).toBe('arena');
+    expect(m.matchKind).toBe('free');
+    expect(m.activeBet).toBeNull();
 
     const afterCr = world.getCareer().credits;
     const result = m.matchResult;

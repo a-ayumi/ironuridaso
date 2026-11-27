@@ -2010,6 +2010,11 @@ export class GameWorld {
         z: (this.arena.height - 1) * 0.5,
       });
     }
+    if (this.activeMatchKind === 'arena') {
+      this.activeMatchKind = 'free';
+      this.activeBet = null;
+      this.customRoster = null;
+    }
     this.sceneGraph.send('FINISH');
   }
 

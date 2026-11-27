@@ -69,6 +69,65 @@ function nextSimSpeed(current: SimSpeed): SimSpeed {
   return 1;
 }
 
+function mountBootSplash(container: HTMLElement): void {
+  const splash = document.createElement('div');
+  splash.className = 'app-splash';
+  splash.setAttribute('role', 'status');
+  splash.setAttribute('aria-label', 'ぬりだそ 起動中');
+
+  const inner = document.createElement('div');
+  inner.className = 'app-splash-inner';
+
+  const icon = document.createElement('img');
+  icon.className = 'app-splash-icon';
+  icon.src = './icon-192.png';
+  icon.alt = 'ぬりだそ';
+  icon.width = 96;
+  icon.height = 96;
+
+  const title = document.createElement('div');
+  title.className = 'app-splash-title';
+  title.textContent = 'ぬりだそ';
+
+  const sub = document.createElement('div');
+  sub.className = 'app-splash-sub';
+  sub.textContent = 'IRONURIDASO';
+
+  const bar = document.createElement('div');
+  bar.className = 'app-splash-bar';
+  const fill = document.createElement('span');
+  fill.className = 'app-splash-bar-fill';
+  bar.append(fill);
+
+  inner.append(icon, title, sub, bar);
+  splash.append(inner);
+  container.append(splash);
+
+  let closed = false;
+  let autoTimer: number | null = null;
+  const closeSplash = () => {
+    if (closed) return;
+    closed = true;
+    if (autoTimer !== null) {
+      window.clearTimeout(autoTimer);
+      autoTimer = null;
+    }
+    window.removeEventListener('pointerdown', closeSplash, true);
+    window.removeEventListener('keydown', closeSplash, true);
+    splash.classList.add('app-splash-out');
+    window.setTimeout(() => {
+      splash.remove();
+    }, 340);
+  };
+
+  window.addEventListener('pointerdown', closeSplash, {
+    capture: true,
+    passive: true,
+  });
+  window.addEventListener('keydown', closeSplash, { capture: true });
+  autoTimer = window.setTimeout(closeSplash, 1550);
+}
+
 function bootstrap(): void {
   const appEl = document.getElementById('app');
   if (!appEl) {
@@ -115,6 +174,7 @@ function bootstrap(): void {
   let lastAudioFxId = 0;
   let quickDockUserOverride: boolean | null = null;
   let currentArenaCard: ArenaCard | null = null;
+  let preArenaStageId: StageId | null = null;
 
   const resolveDockOpen = (mode: ControlMode, matchKind: string): boolean => {
     if (matchKind === 'arena') return false;
@@ -255,6 +315,9 @@ function bootstrap(): void {
       world.setControlMode('spectate');
       world.start();
     } else if (scene === 'gameover') {
+      if (tab === 'arena') {
+        currentArenaCard = null;
+      }
       world.setCustomRoster(null);
       world.resetMatch(currentSeed, world.getStageId());
       world.setControlMode('spectate');
@@ -333,10 +396,24 @@ function bootstrap(): void {
       onRematch: () => {
         startRematch();
       },
+      onExitArena: () => {
+        soundEngine.unlock();
+        const returnStage = preArenaStageId ?? world.getStageId();
+        preArenaStageId = null;
+        currentArenaCard = null;
+        world.setStage(returnStage);
+        world.setControlMode('spectate');
+        world.start();
+        quickDock.setTab('roster');
+        quickDockUserOverride = true;
+        syncVisuals();
+        soundEngine.playUiConfirm();
+        hud.showToast('通常モードへ戻りました');
+      },
       onFastFinishArena: () => {
-        const rem = world.getMetrics().remainingSec;
-        if (rem > 0) {
-          world.fastForward(rem + 1);
+        if (world.sceneGraph.getState() === 'playing') {
+          const rem = world.getMetrics().remainingSec;
+          world.fastForward(Math.max(1, rem + 1));
           flushAudioFxCursor();
           currentArenaCard = null;
           syncVisuals();
@@ -411,8 +488,10 @@ function bootstrap(): void {
     },
     onStartArenaBet: (card, side, betCredits) => {
       soundEngine.unlock();
+      const stageBeforeArena = world.getStageId();
       const ok = world.startArenaBetMatch(card, side, betCredits);
       if (ok) {
+        preArenaStageId = stageBeforeArena;
         currentArenaCard = null;
         lastAudioFxId = 0;
         syncVisuals();
@@ -612,8 +691,10 @@ function bootstrap(): void {
     },
     onGetArenaCard: () => getOrCreateArenaCard(),
     onStartArenaBet: (card, side, betCredits) => {
+      const stageBeforeArena = world.getStageId();
       const ok = world.startArenaBetMatch(card, side, betCredits);
       if (ok) {
+        preArenaStageId = stageBeforeArena;
         currentArenaCard = null;
         lastAudioFxId = 0;
         syncVisuals();
@@ -628,8 +709,11 @@ function bootstrap(): void {
     onLoadSaved: loadFromStorage,
   });
 
-  if (!opts.autostart && hasSavedInitial) {
-    hud.showToast('保存データあり（「続きから」で再開）');
+  if (!opts.autostart) {
+    mountBootSplash(appEl);
+    if (hasSavedInitial) {
+      hud.showToast('保存データあり（「続きから」で再開）');
+    }
   }
 
   syncVisuals();
