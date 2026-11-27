@@ -68,6 +68,9 @@
   - `maze`(20x20/90s) seed 42: `elapsed=7.7667s`（白 `26.8%` vs 黒 `15.2%`, winner=`white`, `maze_goal`, `reach=1`, `flatCut=0`）
   - `benchmark(10)`（D ルーキー）: `7勝/10戦（勝率 70%、平均白 51.2% vs 黒 40.0%）`
   - `quickMatch(2)`: `2勝2戦`、`+240 CR` / `+40 PT`
+- （2026-11-28 / スマホ視認性調整＆アプリアイコン「ぬりだそ」・PWA対応）
+  - `src/styles/main.css`: `100dvh` ＋ `env(safe-area-inset-*)` 上下余白確保、上部スコアバーの透過ブラー解除（`var(--color-surface)`）とサンセリフ等幅数値によるタイマー鮮明化。
+  - `public/` & `index.html`: 白黒キューブ2体＋ペンキしぶき調の正方形アイコン原画から `icon-512.png` / `icon-192.png` / `apple-touch-icon.png` (180x180) / `favicon.png` (64x64) と相対パス指定 `manifest.webmanifest`（`short_name: "ぬりだそ"`, `display: "standalone"`）を追加。
 - （2026-11-27 / Stage G 試合中操作修正＆下部バー集約）
   - 60fps ループ中の不要な DOM 再構築を差分シグネチャで抑止し、試合中も育成 +/-・弾種・倍速・設定・タブのクリックが通るよう修正。上部操作ボタンを下部常設 1 行バー（`.dock-tabbar`＋上開き/下開き設定ポップオーバー）へ統合し、上部 HUD はスコア専用（クリック透過）に整理。
   - `verify:errors`: 試合中 `requestAnimationFrame` 下の実クリック（育成 +1 / W-2 3拡散 / 倍速 2x->4x / 設定ポップオーバー / 3タブ切替）＋10試合ベンチマーク (`winRate=70%`) でコンソール・WebGL エラー 0 件。
