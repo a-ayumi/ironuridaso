@@ -124,8 +124,8 @@ async function main() {
     ) {
       mismatch.push('shotPattern 復元状態が不一致');
     }
-    if (before.rawJson.includes('"version":6') === false) {
-      mismatch.push('SaveSchema version が 6 ではありません');
+    if (before.rawJson.includes('"version":7') === false) {
+      mismatch.push('SaveSchema version が 7 ではありません');
     }
     if (
       JSON.stringify(before.career.members[0].prompts[0]) !==
@@ -134,7 +134,7 @@ async function main() {
       mismatch.push('W-1 プロンプト編集状態が不一致');
     }
 
-    // 1. v6 改ざんデータ: 六角形ポイント上限超過の拒否
+    // 1. v7 改ざんデータ: 六角形ポイント上限超過の拒否
     const parsedValid = JSON.parse(before.rawJson);
     const paramOverflow = structuredClone(parsedValid);
     paramOverflow.career.members[0].params.paint = 10;
@@ -155,7 +155,7 @@ async function main() {
       mismatch.push('六角形ポイント上限超過データが誤って受理されました');
     }
 
-    // 2. v6 改ざんデータ: AI賭場勝利数 > 試合数 拒否
+    // 2. v7 改ざんデータ: AI賭場勝利数 > 試合数 拒否
     const arenaTamper = structuredClone(parsedValid);
     arenaTamper.career.arenaMatches = 1;
     arenaTamper.career.arenaWins = 5;
@@ -174,11 +174,11 @@ async function main() {
       mismatch.push('AI賭場勝利数矛盾データが誤って受理されました');
     }
 
-    // 3. 旧バージョン (v5) セーブ拒否
+    // 3. 旧バージョン (v6) セーブ拒否
     await page.evaluate((key) => {
       window.localStorage.setItem(
         key,
-        JSON.stringify({ version: 5, stageId: 'large', seed: 42 }),
+        JSON.stringify({ version: 6, stageId: 'large', seed: 42 }),
       );
     }, SAVE_KEY);
     await page.reload();
@@ -187,7 +187,7 @@ async function main() {
     });
     const legacyCheck = await page.evaluate(() => window.__game.loadSaved());
     if (legacyCheck.ok) {
-      mismatch.push('旧バージョン(v5)セーブデータが誤って受理されました');
+      mismatch.push('旧バージョン(v6)セーブデータが誤って受理されました');
     }
 
     // 4. 構文破損 JSON 拒否
@@ -215,7 +215,7 @@ async function main() {
       process.exitCode = 1;
     } else {
       console.log(
-        `[verify:save] 成功: v6(large) 六角形/ショット再配分・プロンプト・盤面復元一致 (elapsed=${after.state.elapsedSec}s, white=${after.state.whiteCount}, black=${after.state.blackCount}) および上限超過・賭場不整合・旧v5・破損JSON拒否を確認`,
+        `[verify:save] 成功: v7(large) 六角形/ショット再配分・プロンプト・盤面復元一致 (elapsed=${after.state.elapsedSec}s, white=${after.state.whiteCount}, black=${after.state.blackCount}) および上限超過・賭場不整合・旧v6・破損JSON拒否を確認`,
       );
     }
   } finally {

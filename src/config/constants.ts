@@ -284,4 +284,4 @@ export const PALETTE = {
 } as const;
 
 export const SAVE_KEY = 'ironuridaso_save_v1';
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;

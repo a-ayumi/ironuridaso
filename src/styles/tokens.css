@@ -1,53 +1,53 @@
-/* 白黒モノクロ モダンデザインシステムトークン定義 */
+/* 白黒モノクロ スタイリッシュミニマル デザインシステムトークン */
 :root {
-  --color-bg: #101216;
-  --color-surface: #171a20;
-  --color-surface-deep: #111318;
-  --color-surface-glass: rgba(17, 19, 24, 0.9);
-  --color-surface-elevated: rgba(34, 38, 46, 0.94);
-  --color-surface-hover: rgba(52, 58, 68, 0.96);
-  --color-surface-active: rgba(246, 247, 249, 0.18);
-  --color-backdrop: rgba(8, 10, 14, 0.82);
+  --color-bg: #0b0d11;
+  --color-surface: #13161c;
+  --color-surface-deep: #0e1015;
+  --color-surface-glass: rgba(14, 16, 21, 0.92);
+  --color-surface-elevated: rgba(28, 32, 40, 0.94);
+  --color-surface-hover: rgba(46, 52, 62, 0.98);
+  --color-surface-active: rgba(255, 255, 255, 0.16);
+  --color-backdrop: rgba(6, 8, 12, 0.84);
 
-  --color-border: rgba(236, 239, 244, 0.2);
-  --color-border-strong: rgba(248, 249, 251, 0.72);
-  --color-border-subtle: rgba(236, 239, 244, 0.11);
+  --color-border: rgba(240, 243, 248, 0.18);
+  --color-border-strong: rgba(255, 255, 255, 0.78);
+  --color-border-subtle: rgba(240, 243, 248, 0.1);
 
-  --color-text: #f6f7f9;
-  --color-text-muted: #aeb5c2;
-  --color-text-dim: #798190;
-  --color-text-inverse: #111318;
+  --color-text: #ffffff;
+  --color-text-muted: #a4acb9;
+  --color-text-dim: #6f7785;
+  --color-text-inverse: #0b0d11;
 
-  --color-accent: #f6f7f9;
-  --color-accent-hover: #dfe3ea;
-  --color-accent-text: #111318;
+  --color-accent: #ffffff;
+  --color-accent-hover: #e2e6ed;
+  --color-accent-text: #0b0d11;
 
-  --color-team-white: #f6f7f9;
-  --color-team-white-edge: #cfd4dc;
-  --color-team-black: #171a20;
-  --color-team-black-edge: #9da4b2;
-  --color-neutral-bar: #545963;
+  --color-team-white: #f7f8fa;
+  --color-team-white-edge: #cfd5de;
+  --color-team-black: #16191f;
+  --color-team-black-edge: #9da5b4;
+  --color-neutral-bar: #4f545e;
 
-  --color-ink-track: rgba(232, 235, 239, 0.16);
-  --color-ink-fill: #f0f2f5;
-  --color-ink-low: #8f96a3;
-  --color-pill-bg: rgba(246, 247, 249, 0.06);
-  --color-pill-strong: rgba(246, 247, 249, 0.14);
-  --color-crosshair: rgba(246, 247, 249, 0.88);
-  --color-crosshair-outline: rgba(16, 18, 22, 0.82);
-  --color-input-bg: #111318;
+  --color-ink-track: rgba(240, 243, 248, 0.15);
+  --color-ink-fill: #f4f6f9;
+  --color-ink-low: #89909d;
+  --color-pill-bg: rgba(255, 255, 255, 0.05);
+  --color-pill-strong: rgba(255, 255, 255, 0.12);
+  --color-crosshair: rgba(255, 255, 255, 0.9);
+  --color-crosshair-outline: rgba(11, 13, 17, 0.85);
+  --color-input-bg: #0e1015;
   --color-transparent: transparent;
 
   --space-2xs: 2px;
   --space-xs: 4px;
   --space-sm: 8px;
   --space-md: 12px;
-  --space-lg: 18px;
-  --space-xl: 24px;
+  --space-lg: 16px;
+  --space-xl: 22px;
 
-  --radius-xs: 3px;
+  --radius-xs: 2px;
   --radius-sm: 4px;
-  --radius-md: 8px;
+  --radius-md: 6px;
   --radius-lg: 10px;
   --radius-pill: 999px;
 
@@ -55,8 +55,8 @@
     "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 
-  --shadow-panel: 0 10px 28px rgba(4, 6, 10, 0.58);
-  --shadow-card: 0 20px 46px rgba(4, 6, 10, 0.74);
-  --shadow-touch: 0 6px 18px rgba(4, 6, 10, 0.45);
-  --shadow-crosshair: 0 0 3px rgba(10, 12, 16, 0.9);
+  --shadow-panel: 0 10px 28px rgba(3, 5, 8, 0.62);
+  --shadow-card: 0 22px 48px rgba(2, 4, 8, 0.78);
+  --shadow-touch: 0 6px 18px rgba(3, 5, 8, 0.5);
+  --shadow-crosshair: 0 0 3px rgba(8, 10, 14, 0.92);
 }

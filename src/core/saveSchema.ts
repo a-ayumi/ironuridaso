@@ -107,7 +107,6 @@ export const CareerStateSchema = z.object({
   totalWins: z.number().int().min(0).max(1_000_000),
   currentWinStreak: z.number().int().min(0).max(1_000_000),
   bestWinStreak: z.number().int().min(0).max(1_000_000),
-  bestContractMult: z.number().finite().min(1).max(10),
   arenaMatches: z.number().int().min(0).max(1_000_000),
   arenaWins: z.number().int().min(0).max(1_000_000),
   arenaStreak: z.number().int().min(0).max(1_000_000),

@@ -177,6 +177,8 @@ export class DioramaRenderer {
   private centerZ = 7.5;
   private viewportWidth = 1280;
   private viewportHeight = 800;
+  private overviewRightInset = 0;
+  private overviewBottomInset = 0;
   private quality: QualityLevel;
 
   private activeCameraMode: CameraMode = 'overview';
@@ -697,10 +699,12 @@ export class DioramaRenderer {
     const halfH = Math.max(minHalfH, minHalfW / aspect);
     const halfW = halfH * aspect;
 
-    this.overviewCamera.left = -halfW;
-    this.overviewCamera.right = halfW;
-    this.overviewCamera.top = halfH;
-    this.overviewCamera.bottom = -halfH;
+    const shiftX = halfW * this.overviewRightInset;
+    const shiftY = halfH * this.overviewBottomInset;
+    this.overviewCamera.left = -halfW + shiftX;
+    this.overviewCamera.right = halfW + shiftX;
+    this.overviewCamera.top = halfH - shiftY;
+    this.overviewCamera.bottom = -halfH - shiftY;
     this.overviewCamera.updateProjectionMatrix();
 
     this.tpsCamera.aspect = aspect;
@@ -1393,6 +1397,23 @@ export class DioramaRenderer {
     this.viewportHeight = Math.max(1, height);
     this.updateCameraProjections();
     this.renderer.setSize(this.viewportWidth, this.viewportHeight, false);
+  }
+
+  /**
+   * モバイル下部シート／PC右パネル展開時に俯瞰カメラの可視領域中央を補正する。
+   */
+  setOverviewInsets(rightRatio: number, bottomRatio: number): void {
+    const nextR = Math.max(0, Math.min(0.45, rightRatio));
+    const nextB = Math.max(0, Math.min(0.6, bottomRatio));
+    if (
+      Math.abs(nextR - this.overviewRightInset) < 1e-4 &&
+      Math.abs(nextB - this.overviewBottomInset) < 1e-4
+    ) {
+      return;
+    }
+    this.overviewRightInset = nextR;
+    this.overviewBottomInset = nextB;
+    this.updateCameraProjections();
   }
 
   sync(world: GameWorld): void {

@@ -15,7 +15,7 @@ import type {
   WorldMetrics,
 } from '../core/world';
 import type { DioramaRenderer } from '../render/dioramaRenderer';
-import type { ManagerTab } from '../ui/managerPanel';
+import type { DockTab } from '../ui/quickTuneDock';
 
 export interface GameDebugBridge {
   readonly world: GameWorld;
@@ -37,7 +37,7 @@ export interface GameDebugBridge {
   getArenaCard: () => ArenaCard;
   startArenaBet: (card: ArenaCard, side: TeamId, betCredits: number) => boolean;
   getCameraMode: () => 'tps' | 'overview';
-  openManager: (tab?: ManagerTab) => void;
+  openManager: (tab?: DockTab) => void;
   closeManager: () => void;
   career: () => CareerState;
   benchmark: (matches?: number) => BenchmarkReport;
@@ -72,7 +72,7 @@ export interface DebugBridgeDeps {
     side: TeamId,
     betCredits: number,
   ) => boolean;
-  onOpenManager: (tab?: ManagerTab) => void;
+  onOpenManager: (tab?: DockTab) => void;
   onCloseManager: () => void;
   onRunBenchmark: (matches?: number) => BenchmarkReport;
   onQuickMatch: (count?: number) => QuickMatchSummary;
@@ -134,7 +134,7 @@ export function attachDebugBridge(deps: DebugBridgeDeps): GameDebugBridge {
     startArenaBet: (card: ArenaCard, side: TeamId, betCredits: number) =>
       deps.onStartArenaBet(card, side, betCredits),
     getCameraMode: () => deps.renderer.getActiveCameraMode(),
-    openManager: (tab?: ManagerTab) => {
+    openManager: (tab?: DockTab) => {
       deps.onOpenManager(tab);
     },
     closeManager: () => {

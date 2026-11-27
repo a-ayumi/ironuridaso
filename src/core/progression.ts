@@ -30,16 +30,6 @@ export interface HexParams {
 
 export type PresetId = 'balanced' | 'turf' | 'rush' | 'sniper';
 
-export type ContractId = 'cap_half' | 'ink_heavy' | 'enemy_boost';
-
-export interface ContractDefinition {
-  readonly id: ContractId;
-  readonly label: string;
-  readonly shortLabel: string;
-  readonly bonusMult: number;
-  readonly desc: string;
-}
-
 export type PromptCondition =
   | 'endgame_20s'
   | 'hp_low_40'
@@ -82,7 +72,6 @@ export interface CareerState {
   totalWins: number;
   currentWinStreak: number;
   bestWinStreak: number;
-  bestContractMult: number;
   arenaMatches: number;
   arenaWins: number;
   arenaStreak: number;
@@ -98,7 +87,6 @@ export interface AgentProfile {
   readonly shotPattern: ShotPatternId;
   readonly params: HexParams;
   readonly prompts: readonly PromptRule[];
-  readonly inkHeavy?: boolean;
 }
 
 export interface EffectiveUnitParams {
@@ -190,49 +178,6 @@ const PRESET_WEIGHTS: Record<PresetId, readonly ParamKey[]> = {
   sniper: ['aim', 'tactics', 'ink', 'paint', 'teamwork', 'mobility'],
 };
 
-export const CONTRACT_IDS: readonly ContractId[] = [
-  'cap_half',
-  'ink_heavy',
-  'enemy_boost',
-];
-
-export const CONTRACTS: Record<ContractId, ContractDefinition> = {
-  cap_half: {
-    id: 'cap_half',
-    label: '圧縮縛り (-50%)',
-    shortLabel: '圧縮50%',
-    bonusMult: 0.8,
-    desc: '自軍6項目をすべて半減（端数切捨）して出撃',
-  },
-  ink_heavy: {
-    id: 'ink_heavy',
-    label: '高燃費縛り (1.5x)',
-    shortLabel: '燃費1.5x',
-    bonusMult: 0.4,
-    desc: '自軍のインク消費量が1.5倍になる',
-  },
-  enemy_boost: {
-    id: 'enemy_boost',
-    label: '強敵モード (+2)',
-    shortLabel: '敵+2',
-    bonusMult: 0.7,
-    desc: '敵チームの全パラメータを+2強化（上限10）',
-  },
-};
-
-export function calcContractMultiplier(
-  contractIds: readonly ContractId[],
-): number {
-  const seen = new Set<ContractId>();
-  let total = 1.0;
-  for (const id of contractIds) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    total += CONTRACTS[id].bonusMult;
-  }
-  return Number(total.toFixed(1));
-}
-
 export const PROMPT_CONDITIONS: readonly PromptCondition[] = [
   'endgame_20s',
   'hp_low_40',
@@ -271,6 +216,26 @@ export const PROMPT_ACTION_LABELS: Record<PromptAction, string> = {
   focus_enemy: '最寄りの敵へ集中射撃',
   cover_ally: '味方の近くへ寄り援護射撃',
   split_flank: '味方と逆サイドへ展開して塗る',
+};
+
+export const PROMPT_CONDITION_SHORT_LABELS: Record<PromptCondition, string> = {
+  endgame_20s: '終盤20s',
+  hp_low_40: 'HP40%↓',
+  ink_low_35: 'インク35%↓',
+  enemy_near_4: '敵4m内',
+  losing_turf: '劣勢時',
+  center_enemy: '中央敵色',
+  ally_fighting: '味方交戦',
+};
+
+export const PROMPT_ACTION_SHORT_LABELS: Record<PromptAction, string> = {
+  paint_unpainted: '未塗装塗り',
+  retreat_swim: '潜伏離脱',
+  ambush_swim: '潜伏奇襲',
+  take_center: '中央制圧',
+  focus_enemy: '敵集中',
+  cover_ally: '味方援護',
+  split_flank: '逆側展開',
 };
 
 /**
@@ -453,7 +418,6 @@ export function createInitialCareer(nowMs: number = Date.now()): CareerState {
     totalWins: 0,
     currentWinStreak: 0,
     bestWinStreak: 0,
-    bestContractMult: 1.0,
     arenaMatches: 0,
     arenaWins: 0,
     arenaStreak: 0,
@@ -481,7 +445,6 @@ export function cloneCareer(career: CareerState): CareerState {
     totalWins: career.totalWins,
     currentWinStreak: career.currentWinStreak,
     bestWinStreak: career.bestWinStreak,
-    bestContractMult: career.bestContractMult,
     arenaMatches: career.arenaMatches,
     arenaWins: career.arenaWins,
     arenaStreak: career.arenaStreak,
@@ -715,8 +678,7 @@ export function computeEffectiveParams(
   const paintRadiusMult = 0.8 + params.paint * 0.068;
   const shotRangeMult = 0.86 + params.paint * 0.032;
   const mobilityMult = 0.78 + params.mobility * 0.056;
-  const inkEfficiencyMult =
-    (0.76 + params.ink * 0.068) / (profile.inkHeavy ? 1.5 : 1.0);
+  const inkEfficiencyMult = 0.76 + params.ink * 0.068;
   const damageMult = 0.76 + params.aim * 0.064;
   const fireRateMult = 0.84 + params.aim * 0.044;
   const aimScatterRad = Math.max(0.03, 0.36 - params.aim * 0.033);
@@ -770,56 +732,5 @@ export function buildLeagueEnemyProfiles(
   return [
     makeEnemy('b1', 'B-1', league.enemyShotPatterns[0]),
     makeEnemy('b2', 'B-2', league.enemyShotPatterns[1]),
-  ];
-}
-
-/**
- * 縛りコントラクト（cap_half / ink_heavy / enemy_boost）を 4 体ロスターへ適用する。
- */
-export function applyContractToProfiles(
-  whites: readonly [AgentProfile, AgentProfile],
-  blacks: readonly [AgentProfile, AgentProfile],
-  contractIds: readonly ContractId[],
-): readonly [AgentProfile, AgentProfile, AgentProfile, AgentProfile] {
-  const set = new Set(contractIds);
-  const capHalf = set.has('cap_half');
-  const inkHeavy = set.has('ink_heavy');
-  const enemyBoost = set.has('enemy_boost');
-
-  const transformWhite = (p: AgentProfile): AgentProfile => {
-    const nextParams: HexParams = { ...p.params };
-    if (capHalf) {
-      for (const k of PARAM_KEYS) {
-        nextParams[k] = Math.floor(nextParams[k] / 2);
-      }
-    }
-    return {
-      ...p,
-      params: nextParams,
-      inkHeavy,
-    };
-  };
-
-  const transformBlack = (p: AgentProfile): AgentProfile => {
-    const nextParams: HexParams = { ...p.params };
-    if (enemyBoost) {
-      for (const k of PARAM_KEYS) {
-        nextParams[k] = Math.min(
-          PROGRESSION_CONFIG.maxParamLevel,
-          nextParams[k] + 2,
-        );
-      }
-    }
-    return {
-      ...p,
-      params: nextParams,
-    };
-  };
-
-  return [
-    transformWhite(whites[0]),
-    transformWhite(whites[1]),
-    transformBlack(blacks[0]),
-    transformBlack(blacks[1]),
   ];
 }

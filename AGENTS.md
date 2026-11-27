@@ -36,9 +36,9 @@ HTML 上で動作する Three.js + TypeScript + Vite 製ゲームプロジェク
 
 - `src/config/constants.ts` — 色・サイズ・速度・品質・セーブキー・育成・救済定数の一元管理（他 `src` 層へ依存しないリーフ）
 - `src/core/` — 純粋 TypeScript のゲームロジック核（`three`・DOM・外部層への依存禁止。描画なし早送り対応）
-  - `prng.ts`（シード固定乱数）、`stateMachine.ts`（型安全状態遷移グラフ）、`navGraph.ts`（地形グリッド・A*・到達率診断）、`arenaMap.ts`（全 5 ステージ点対称アリーナ・迷路 BFS 距離マップ・塗り管理）、`progression.ts`（一本化六角形 6 パラメータ・縛りコントラクト・CR 統一経済・IF-THEN 作戦プロンプト・D〜S 5段階リーグ・放置収益）、`battleAi.ts`（決定論 2v2 バトル AI・初期へぼAI〜熟練成長・プロンプト実行）、`saveSchema.ts`（Zod 検証 v6・ステージ別配列長/座標上限・六角形ポイント上限・賭場戦績整合性検査）、`world.ts`（固定歩幅 `update(dt)`・早送り試合・リーグ賭け＆AI観戦オッズ賭場精算・10試合勝率ベンチマーク）
-- `src/render/` — Three.js 描画層（`src/ui/` へ依存禁止）。`dioramaRenderer.ts`（デュアルカメラ：手動参戦 3D 背後 TPS `PerspectiveCamera` ＋ 照準リング / AI 観戦全体俯瞰 `OrthographicCamera`、全 5 ステージ動的切替、4体キューブユニット・5種弾形状・3D飛沫/潜伏波紋/KO/ゴールビーコン・品質 High/Low 切替）
-- `src/ui/` — HUD・入力・管理モーダル層（`src/render/` へ依存禁止）。`hud.ts`（DOM API のみ、整理されたトップバー＋設定ポップオーバー・賭けチケット即決着・TPS クロスヘア/被弾ビネット/迷路コンパス・実況ログ）、`quickTuneDock.ts`（バトル画面右側のドラッグ伸縮六角形＋6項目 `+/-` ステッパ・プリセット・5種弾・作戦ON/OFFドック）、`managerPanel.ts`（リーグ・縛り＆ベット / AI賭場 / 六角形・編成の3タブモーダル）、`radarChart.ts`（ドラッグ操作＆読取専用対応の多角形レーダーチャート）、`inputController.ts`（TPS 基準操作・モバイルタッチ操作）
+  - `prng.ts`（シード固定乱数）、`stateMachine.ts`（型安全状態遷移グラフ）、`navGraph.ts`（地形グリッド・A*・到達率診断）、`arenaMap.ts`（全 5 ステージ点対称アリーナ・迷路 BFS 距離マップ・塗り管理）、`progression.ts`（一本化六角形 6 パラメータ・CR 統一経済・IF-THEN 作戦プロンプト・D〜S 5段階リーグ・放置収益）、`battleAi.ts`（決定論 2v2 バトル AI・初期へぼAI〜熟練成長・プロンプト実行）、`saveSchema.ts`（Zod 検証 v7・ステージ別配列長/座標上限・六角形ポイント上限・賭場戦績整合性検査）、`world.ts`（固定歩幅 `update(dt)`・早送り試合・AI観戦オッズ賭場精算・10試合勝率ベンチマーク）
+- `src/render/` — Three.js 描画層（`src/ui/` へ依存禁止）。`dioramaRenderer.ts`（デュアルカメラ：手動参戦 3D 背後 TPS `PerspectiveCamera` ＋ 照準リング / AI 観戦全体俯瞰 `OrthographicCamera`＋スマホ縦分割/PC右パネル用 `setOverviewInsets`、全 5 ステージ動的切替、4体キューブユニット・5種弾形状・3D飛沫/潜伏波紋/KO/ゴールビーコン・品質 High/Low 切替）
+- `src/ui/` — HUD・入力・統合コマンドパネル層（`src/render/` へ依存禁止）。`hud.ts`（DOM API のみ、ミニマル 1 行ティッカー＆設定ポップオーバー・賭けチケット即決着・TPS クロスヘア/被弾ビネット/迷路コンパス）、`quickTuneDock.ts`（モーダル廃止・メインページ統合の `育成 / リーグ / AI賭場` 3タブパネル：スマホ下部シート＆PC右ドック・六角形ドラッグ＆`+/-`・5種弾・IF-THENセレクト・並列オッズ賭場カード）、`radarChart.ts`（ドラッグ操作＆読取専用対応の多角形レーダーチャート）、`inputController.ts`（TPS 基準操作・モバイルタッチ操作）
 - `src/styles/` — `tokens.css`（CSS変数定義）と `main.css`（プレーンカラー直書き禁止・`var(--...)` のみ）
 - `src/debug/debugBridge.ts` — `window.__game` デバッグ入口の公開
 - `src/main.ts` — クエリ解釈・FPS上限/アイドル省電力ループ・セーブ接続・初期化
@@ -75,15 +75,15 @@ HTML 上で動作する Three.js + TypeScript + Vite 製ゲームプロジェク
 - `.getCameraMode()` — アクティブカメラ種別（`'tps' | 'overview'`）取得
 - `.adjustParam(memberId, key, delta)` / `.setShotPattern(memberId, pattern)` — 六角形パラメータ（`paint` / `aim` / `mobility` / `ink` / `tactics` / `teamwork`）および 5 種ショットの即時更新
 - `.getArenaCard(nonce?)` / `.startArenaBet(card, side, credits)` — AI 観戦オッズ賭場のカード生成と賭け観戦開始
-- `.openManager(tab?)` / `.closeManager()` — 育成・賭け・AI賭場モーダル（`'league' | 'arena' | 'roster'`）の開閉
+- `.openManager(tab?)` / `.closeManager()` — 統合パネルのタブ切替・展開/格納（`'league' | 'arena' | 'roster'`）
 - `.career()` — 現在のキャリア・リーグ・CR・賭場戦績・六角形育成状態のスナップショット取得
-- `.benchmark(matches?)` / `.quickMatch(count?, contracts?)` — オフライン複数試合勝率テストおよび早送りリーグ試合（縛り契約・報酬・昇格反映）の実行
-- `.save()` / `.loadSaved()` — localStorage（`ironuridaso_save_v1`）への保存と Zod v4 検証付き復元
+- `.benchmark(matches?)` / `.quickMatch(count?)` — オフライン複数試合勝率テストおよび早送りリーグ試合（報酬・昇格反映）の実行
+- `.save()` / `.loadSaved()` — localStorage（`ironuridaso_save_v1`）への保存と Zod v7 検証付き復元
 - `.exportGraphs()` — Scene / Actor AI の Mermaid 状態遷移図テキスト出力
 
 ## しくみ（機能を追加・変更したら1〜3行追記する）
 
 - **5 ステージ（迷路レース含む）＆ナビゲーション**: `arenaMap.ts` と `navGraph.ts` で `small`(16x16・60s) / `bridge`(18x18・75s) / `islands`(20x20・75s) / `large`(24x24・90s) / `maze`(20x20・90s 二重迷路＋ゴール BFS 距離マップ) を生成し、のぼり/おり別判定と A* 探索を提供。全 5 ステージで全平地セル到達可能（`flatCutCount === 0`, `reachableRatio === 1`）をテスト・スモークで担保する。
-- **六角形パラメータ一本化・初期へぼ AI・縛り＆AI賭場**: `progression.ts`・`battleAi.ts`・`world.ts` で 16 項目あった育成/知性を六角形 6 軸（`paint` / `aim` / `mobility` / `ink` / `tactics` / `teamwork`・各 0〜10）へ一本化し、経済を `CR` のみに統一。初期状態（各 0〜1）は狙い大ブレ・迷い停止・潜伏ダッシュ不可・ガス欠・近視塗りなど明確にへぼ動きから始まり、投資で劇的に賢くなる。さらにリーグ縛りコントラクト（`cap_half` / `ink_heavy` / `enemy_boost`）＆追加 CR ベット、および未知 AI 同士の 6 試合サンプルオッズ（1.15〜4.4x）を観戦する `AI賭場`・即決着・破産救済（30CR 未満で +60CR）を実行する。
-- **白黒モダン UI・デュアルカメラ 3D 演出・Web Audio**: `tokens.css` と `main.css` の白黒モダンデザインシステム上で、`dioramaRenderer.ts` が 3D 飛沫/波紋/KO/ゴールビーコンを描画し、`soundEngine.ts` が効果音を再生。`radarChart.ts`・`quickTuneDock.ts`・`managerPanel.ts`・`hud.ts` が六角形ドラッグ＆`+/-` ボタン・整理された設定ポップオーバー・賭けチケット・デュアル六角形賭場 UI を提供する。
-- **セーブ検証**: `saveSchema.ts`（version 6, キー `ironuridaso_save_v1`）が Zod `superRefine` で `stageId` 別盤面塗り配列長・ユニット座標上限に加え、`shotPattern`・`soundEnabled`・各メンバーの `pointsCap` 超過や `totalWins > totalMatches`・`arenaWins > arenaMatches` を厳格検査し、改ざん・旧版・破損データ読込時は安全に破棄・フォールバックする。
+- **六角形パラメータ一本化・初期へぼ AI・AI 賭場（縛り廃止）**: `progression.ts`・`battleAi.ts`・`world.ts` で育成/知性を六角形 6 軸（`paint` / `aim` / `mobility` / `ink` / `tactics` / `teamwork`・各 0〜10）＋ `CR` 経済へ完全一本化。初期状態（各 0〜1）の明確なへぼ挙動から投資で賢くなり、未知 AI 同士の 6 試合サンプルオッズ（1.15〜4.4x）を観戦する `AI賭場`・即決着・破産救済（30CR 未満で +60CR）にやりこみ・賭け要素を集約している。
+- **スマホ優先メインページ統合＆ミニマル白黒 UI・カメラオフセット**: 全画面モーダルと長文説明を撤廃し、`quickTuneDock.ts` がモバイル下部ボトムシート（約 47dvh 折りたたみ可）／PC 右ドックへ `育成 / リーグ / AI賭場` 3 タブを集約。`dioramaRenderer.ts` の `setOverviewInsets` により下部シートまたは右ドック展開時も 3D アリーナが上部/左側の空き領域中央へ自動フィットする。
+- **セーブ検証**: `saveSchema.ts`（version 7, キー `ironuridaso_save_v1`）が Zod `superRefine` で `stageId` 別盤面塗り配列長・ユニット座標上限に加え、`shotPattern`・`soundEnabled`・各メンバーの `pointsCap` 超過や `totalWins > totalMatches`・`arenaWins > arenaMatches` を厳格検査し、改ざん・旧版・破損データ読込時は安全に破棄・フォールバックする。

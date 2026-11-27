@@ -506,8 +506,7 @@ export function decideAiCommand(
     patternCfg.rangeMul *
     (0.86 + (params.paint / 10) * 0.32);
   const effectiveSpeed = BATTLE_CONFIG.shotSpeed * patternCfg.speedMul;
-  const inkMul =
-    (0.76 + (params.ink / 10) * 0.68) / (self.profile?.inkHeavy ? 1.5 : 1.0);
+  const inkMul = 0.76 + (params.ink / 10) * 0.68;
   const effectiveInkCost =
     (BATTLE_CONFIG.inkCostPerShot * patternCfg.inkCostMul) /
     Math.max(0.35, inkMul);

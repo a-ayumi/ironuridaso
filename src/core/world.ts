@@ -35,15 +35,12 @@ import { createRng, type Prng } from './prng';
 import {
   type AgentProfile,
   adjustMemberParam,
-  applyContractToProfiles,
   applyParamPreset,
   buildLeagueEnemyProfiles,
   buildTeamProfilesFromCareer,
   buyPointsCap,
   buyPromptSlot,
   type CareerState,
-  type ContractId,
-  calcContractMultiplier,
   calcIdleCredits,
   cloneCareer,
   computeEffectiveParams,
@@ -138,11 +135,10 @@ export type MatchKind = 'free' | 'league' | 'arena';
 export type BetOutcome = 'none' | 'win' | 'lose' | 'refund';
 
 export interface ActiveBetInfo {
-  readonly kind: 'league' | 'arena';
+  readonly kind: 'arena';
   readonly betCredits: number;
   readonly side: TeamId;
   readonly multiplier: number;
-  readonly contracts: readonly ContractId[];
   readonly cardTitle?: string;
 }
 
@@ -171,7 +167,6 @@ export interface MatchResult {
   readonly betCredits: number;
   readonly betNetCredits: number;
   readonly betOutcome: BetOutcome;
-  readonly contractMultiplier: number;
   readonly promoted: boolean;
   readonly leagueName: string;
   readonly playerKills: number;
@@ -250,7 +245,6 @@ export interface WorldMetrics {
   readonly credits: number;
   readonly currentWinStreak: number;
   readonly bestWinStreak: number;
-  readonly bestContractMult: number;
   readonly arenaMatches: number;
   readonly arenaWins: number;
   readonly arenaStreak: number;
@@ -391,7 +385,6 @@ export class GameWorld {
   private quickMatchNonce = 0;
   private arenaCardNonce = 0;
   private activeMatchKind: MatchKind = 'free';
-  private activeContracts: ContractId[] = [];
   private activeBet: ActiveBetInfo | null = null;
 
   private playerInput: UnitCommand = {
@@ -434,7 +427,6 @@ export class GameWorld {
     this.quickMatchNonce = 0;
     this.arenaCardNonce = 0;
     this.activeMatchKind = 'free';
-    this.activeContracts = [];
     this.activeBet = null;
     this.resetMatch(seed, stageId);
   }
@@ -544,7 +536,6 @@ export class GameWorld {
   setStage(stageId: StageId): void {
     this.customRoster = null;
     this.activeMatchKind = 'free';
-    this.activeContracts = [];
     this.activeBet = null;
     this.resetMatch(this.seed, stageId);
   }
@@ -582,13 +573,7 @@ export class GameWorld {
     if (this.customRoster && this.activeMatchKind === 'free') {
       return;
     }
-    const baseWhites = buildTeamProfilesFromCareer(this.career);
-    const blacks = buildLeagueEnemyProfiles(this.career.leagueIndex);
-    const transformed =
-      this.activeContracts.length > 0
-        ? applyContractToProfiles(baseWhites, blacks, this.activeContracts)
-        : [baseWhites[0], baseWhites[1], blacks[0], blacks[1]];
-    const whites = [transformed[0], transformed[1]];
+    const whites = buildTeamProfilesFromCareer(this.career);
     for (const profile of whites) {
       const unit = this.units.find((u) => u.id === profile.id);
       if (!unit) continue;
@@ -671,48 +656,13 @@ export class GameWorld {
   }
 
   /**
-   * 縛りコントラクト＆CR ベット付きで現在リーグ戦を開始する。
+   * 現在のリーグ戦を開始する。
    */
-  startLeagueMatch(
-    mode: ControlMode,
-    seed?: number,
-    options?: {
-      readonly betCredits?: number;
-      readonly contracts?: readonly ContractId[];
-    },
-  ): void {
+  startLeagueMatch(mode: ControlMode, seed?: number): void {
     const league = getLeagueDefinition(this.career.leagueIndex);
-    const betCredits = clamp(
-      Math.floor(options?.betCredits ?? 0),
-      0,
-      this.career.credits,
-    );
-    if (betCredits > 0) {
-      this.career.credits -= betCredits;
-    }
-    const contracts = [...new Set(options?.contracts ?? [])];
-    const mult = calcContractMultiplier(contracts);
-
-    const whites = buildTeamProfilesFromCareer(this.career);
-    const blacks = buildLeagueEnemyProfiles(this.career.leagueIndex);
-    const rostered =
-      contracts.length > 0
-        ? applyContractToProfiles(whites, blacks, contracts)
-        : [whites[0], whites[1], blacks[0], blacks[1]];
-
     this.activeMatchKind = 'league';
-    this.activeContracts = contracts;
-    this.activeBet =
-      betCredits > 0 || contracts.length > 0
-        ? {
-            kind: 'league',
-            betCredits,
-            side: 'white',
-            multiplier: mult,
-            contracts,
-          }
-        : null;
-    this.customRoster = [...rostered];
+    this.activeBet = null;
+    this.customRoster = null;
     this.controlMode = mode;
     const nextSeed = seed !== undefined ? seed >>> 0 : (this.seed + 17) >>> 0;
     this.resetMatch(nextSeed, league.stageId);
@@ -944,13 +894,11 @@ export class GameWorld {
     this.career.credits -= safeBet;
     const odds = betSide === 'white' ? card.whiteOdds : card.blackOdds;
     this.activeMatchKind = 'arena';
-    this.activeContracts = [];
     this.activeBet = {
       kind: 'arena',
       betCredits: safeBet,
       side: betSide,
       multiplier: odds,
-      contracts: [],
       cardTitle: card.title,
     };
     this.customRoster = [
@@ -968,10 +916,7 @@ export class GameWorld {
   /**
    * 指定試合数をヘッドレス早送りで即消化し、報酬・昇格をキャリアへ反映してサマリーを返す。
    */
-  simulateQuickMatches(
-    count: number,
-    contracts: readonly ContractId[] = [],
-  ): QuickMatchSummary {
+  simulateQuickMatches(count: number): QuickMatchSummary {
     const safeCount = clamp(Math.floor(count), 1, 20);
     const results: QuickMatchEntry[] = [];
     let wins = 0;
@@ -979,7 +924,6 @@ export class GameWorld {
     let draws = 0;
     let totalCreditsEarned = 0;
     let promotedCount = 0;
-    const mult = calcContractMultiplier(contracts);
 
     for (let i = 0; i < safeCount; i++) {
       this.quickMatchNonce += 1;
@@ -987,17 +931,13 @@ export class GameWorld {
       const matchSeed = (this.seed + this.quickMatchNonce * 131 + i * 17) >>> 0;
       const whites = buildTeamProfilesFromCareer(this.career);
       const blacks = buildLeagueEnemyProfiles(this.career.leagueIndex);
-      const rostered =
-        contracts.length > 0
-          ? applyContractToProfiles(whites, blacks, contracts)
-          : [whites[0], whites[1], blacks[0], blacks[1]];
       const outcome = runSingleHeadlessMatch(
-        rostered,
+        [whites[0], whites[1], blacks[0], blacks[1]],
         league.stageId,
         matchSeed,
       );
 
-      const applied = this.applyLeagueOutcome(outcome.winner, mult);
+      const applied = this.applyLeagueOutcome(outcome.winner);
       if (outcome.winner === 'white') {
         wins += 1;
       } else if (outcome.winner === 'black') {
@@ -1885,10 +1825,7 @@ export class GameWorld {
     return Number.isFinite(best) ? Number(best.toFixed(2)) : null;
   }
 
-  private applyLeagueOutcome(
-    winner: TeamId | 'draw',
-    contractMult = 1.0,
-  ): {
+  private applyLeagueOutcome(winner: TeamId | 'draw'): {
     readonly rewardCredits: number;
     readonly promoted: boolean;
     readonly leagueName: string;
@@ -1896,9 +1833,9 @@ export class GameWorld {
     const league = getLeagueDefinition(this.career.leagueIndex);
     const rate =
       winner === 'white'
-        ? contractMult
+        ? 1.0
         : winner === 'draw'
-          ? 0.5 * contractMult
+          ? 0.5
           : PROGRESSION_CONFIG.lossRewardRate;
     const rewardCredits = Math.round(league.winCredits * rate);
 
@@ -1912,10 +1849,6 @@ export class GameWorld {
       this.career.bestWinStreak = Math.max(
         this.career.bestWinStreak,
         this.career.currentWinStreak,
-      );
-      this.career.bestContractMult = Math.max(
-        this.career.bestContractMult,
-        contractMult,
       );
       if (this.career.leagueIndex < LEAGUES.length - 1) {
         this.career.leagueWins += 1;
@@ -1985,7 +1918,6 @@ export class GameWorld {
     const betCredits = bet ? bet.betCredits : 0;
     let betNetCredits = 0;
     let betOutcome: BetOutcome = 'none';
-    const contractMultiplier = bet ? bet.multiplier : 1.0;
     let promoted = false;
     let leagueName = getLeagueDefinition(this.career.leagueIndex).name;
 
@@ -2014,27 +1946,10 @@ export class GameWorld {
         betNetCredits = -bet.betCredits;
       }
     } else {
-      const applied = this.applyLeagueOutcome(winner, contractMultiplier);
+      const applied = this.applyLeagueOutcome(winner);
       rewardCredits = applied.rewardCredits;
       promoted = applied.promoted;
       leagueName = applied.leagueName;
-      if (betCredits > 0) {
-        if (winner === 'white') {
-          const payout = Math.round(
-            betCredits * (1 + 0.8 * contractMultiplier),
-          );
-          this.career.credits += payout;
-          betOutcome = 'win';
-          betNetCredits = payout - betCredits;
-        } else if (winner === 'draw') {
-          this.career.credits += betCredits;
-          betOutcome = 'refund';
-          betNetCredits = 0;
-        } else {
-          betOutcome = 'lose';
-          betNetCredits = -betCredits;
-        }
-      }
     }
 
     this.matchResult = {
@@ -2048,7 +1963,6 @@ export class GameWorld {
       betCredits,
       betNetCredits,
       betOutcome,
-      contractMultiplier,
       promoted,
       leagueName,
       playerKills,
@@ -2229,7 +2143,6 @@ export class GameWorld {
       credits: this.career.credits,
       currentWinStreak: this.career.currentWinStreak,
       bestWinStreak: this.career.bestWinStreak,
-      bestContractMult: this.career.bestContractMult,
       arenaMatches: this.career.arenaMatches,
       arenaWins: this.career.arenaWins,
       arenaStreak: this.career.arenaStreak,
@@ -2313,7 +2226,6 @@ export class GameWorld {
     this.career = cloneCareer(data.career);
     this.customRoster = null;
     this.activeMatchKind = 'free';
-    this.activeContracts = [];
     this.activeBet = null;
     this.resetMatch(data.seed, data.stageId);
     this.controlMode = data.controlMode;
@@ -2387,7 +2299,6 @@ export class GameWorld {
         betCredits: 0,
         betNetCredits: 0,
         betOutcome: 'none',
-        contractMultiplier: 1.0,
         promoted: false,
         leagueName: league.name,
         playerKills: player ? player.kills : 0,

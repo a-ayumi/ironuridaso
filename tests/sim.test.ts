@@ -17,13 +17,10 @@ import { createRng } from '../src/core/prng';
 import {
   type AgentProfile,
   adjustMemberParam,
-  applyContractToProfiles,
   applyParamPreset,
   buildLeagueEnemyProfiles,
   buyPointsCap,
   buyPromptSlot,
-  CONTRACTS,
-  calcContractMultiplier,
   calcIdleCredits,
   createInitialCareer,
   getUsedParamPoints,
@@ -343,18 +340,8 @@ describe('一本化六角形パラメータ・CR強化・放置収益・SaveSche
       }
     });
 
-    expect(calcContractMultiplier(['cap_half', 'enemy_boost'])).toBe(
-      Number(
-        (
-          1 +
-          CONTRACTS.cap_half.bonusMult +
-          CONTRACTS.enemy_boost.bonusMult
-        ).toFixed(1),
-      ),
-    );
-
     const beforeCredits = world.getCareer().credits;
-    const summary = world.simulateQuickMatches(6, ['ink_heavy']);
+    const summary = world.simulateQuickMatches(6);
     expect(summary.matches).toBe(6);
     expect(summary.wins).toBeGreaterThanOrEqual(4);
     expect(summary.promotedCount).toBeGreaterThanOrEqual(1);
@@ -362,7 +349,7 @@ describe('一本化六角形パラメータ・CR強化・放置収益・SaveSche
     expect(world.getCareer().credits).toBeGreaterThan(beforeCredits);
   }, 15_000);
 
-  it('SaveDataSchema v6 の正常復元と改ざんデータ（旧v5・パラメータ上限超過・賭場勝利数不整合）拒否', () => {
+  it('SaveDataSchema v7 の正常復元と改ざんデータ（旧v6・パラメータ上限超過・賭場勝利数不整合）拒否', () => {
     for (const stageId of ['small', 'bridge', 'maze'] as const) {
       const world = new GameWorld(42, 'high', stageId);
       world.setControlMode('spectate');
@@ -372,7 +359,7 @@ describe('一本化六角形パラメータ・CR強化・放置収益・SaveSche
       world.fastForward(10);
 
       const save = world.toSaveData(12_345_678);
-      expect(save.version).toBe(6);
+      expect(save.version).toBe(7);
       expect(parseSaveData(save).ok).toBe(true);
 
       const restored = new GameWorld(999, 'low', 'large');
@@ -391,8 +378,8 @@ describe('一本化六角形パラメータ・CR強化・放置収益・SaveSche
     baseWorld.fastForward(10);
     const validSave = baseWorld.toSaveData(12_345_678);
 
-    // 旧バージョン v5 拒否
-    expect(parseSaveData({ ...validSave, version: 5 }).ok).toBe(false);
+    // 旧バージョン v6 拒否
+    expect(parseSaveData({ ...validSave, version: 6 }).ok).toBe(false);
     // stageId と paint 配列長の不整合拒否
     expect(parseSaveData({ ...validSave, stageId: 'large' }).ok).toBe(false);
     // 不正なショットパターン拒否
@@ -419,7 +406,7 @@ describe('一本化六角形パラメータ・CR強化・放置収益・SaveSche
   });
 });
 
-describe('へぼ AI（0〜1pt）vs 熟練 AI（各8pt＋作戦）勝率差と契約適用', () => {
+describe('へぼ AI（0〜1pt）vs 熟練 AI（各8pt＋作戦）勝率差検証', () => {
   it('育成後 AI がへぼ初期 AI に 12 試合で勝率 75% 以上で圧勝する', () => {
     const skilledParams = {
       paint: 8,
@@ -499,15 +486,6 @@ describe('へぼ AI（0〜1pt）vs 熟練 AI（各8pt＋作戦）勝率差と契
     expect(report.matches).toBe(12);
     expect(report.winRate).toBeGreaterThanOrEqual(0.75);
     expect(report.avgWhiteRatio).toBeGreaterThan(report.avgBlackRatio);
-
-    const contracted = applyContractToProfiles(highTeam, clumsyTeam, [
-      'cap_half',
-      'ink_heavy',
-      'enemy_boost',
-    ]);
-    expect(contracted[0].params.paint).toBe(4);
-    expect(contracted[0].inkHeavy).toBe(true);
-    expect(contracted[2].params.paint).toBe(3);
   }, 20_000);
 });
 

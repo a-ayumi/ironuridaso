@@ -12,14 +12,13 @@ import {
   type StageId,
   WORLD_CONFIG,
 } from './config/constants';
-import type { ContractId, MemberId, ParamKey } from './core/progression';
+import type { MemberId, ParamKey } from './core/progression';
 import { type ArenaCard, GameWorld } from './core/world';
 import { attachDebugBridge } from './debug/debugBridge';
 import { DioramaRenderer } from './render/dioramaRenderer';
 import { HudController } from './ui/hud';
 import { InputController } from './ui/inputController';
-import { ManagerPanel, type ManagerTab } from './ui/managerPanel';
-import { QuickTuneDock } from './ui/quickTuneDock';
+import { type DockTab, QuickTuneDock } from './ui/quickTuneDock';
 
 interface BootOptions {
   seed: number;
@@ -91,11 +90,10 @@ function bootstrap(): void {
   let quickDockUserOverride: boolean | null = null;
   let currentArenaCard: ArenaCard | null = null;
 
-  const isDesktopWide = (): boolean => window.innerWidth >= 900;
   const resolveDockOpen = (mode: ControlMode): boolean =>
     quickDockUserOverride !== null
       ? quickDockUserOverride
-      : isDesktopWide() && mode === 'spectate';
+      : mode === 'spectate';
 
   const getOrCreateArenaCard = (): ArenaCard => {
     if (!currentArenaCard) {
@@ -120,10 +118,10 @@ function bootstrap(): void {
       const payload = JSON.stringify(world.toSaveData(Date.now()));
       window.localStorage.setItem(SAVE_KEY, payload);
       hud.setHasSaved(true);
-      hud.showToast('セーブデータを保存しました');
+      hud.showToast('セーブ完了');
       return true;
     } catch {
-      hud.showToast('保存に失敗しました');
+      hud.showToast('保存失敗');
       return false;
     }
   };
@@ -131,12 +129,12 @@ function bootstrap(): void {
   const loadFromStorage = (): { ok: true } | { ok: false; error: string } => {
     const raw = readRawSave();
     if (raw === null) {
-      hud.showToast('有効なセーブデータがありません');
+      hud.showToast('セーブデータなし');
       return { ok: false, error: 'missing or invalid json' };
     }
     const res = world.loadSaveData(raw);
     if (!res.ok) {
-      hud.showToast('旧版または破損セーブを破棄しました');
+      hud.showToast('旧版データを破棄しました');
       try {
         window.localStorage.removeItem(SAVE_KEY);
       } catch {
@@ -153,11 +151,9 @@ function bootstrap(): void {
     syncVisuals();
     const idle = world.getPendingIdleCredits(Date.now());
     if (idle.credits > 0) {
-      hud.showToast(
-        `復元完了：放置収益 +${idle.credits} CR を「メニュー」から回収できます`,
-      );
+      hud.showToast(`復元完了 (+${idle.credits} CR 回収可)`);
     } else {
-      hud.showToast('セーブデータを復元しました');
+      hud.showToast('データを復元しました');
     }
     return { ok: true };
   };
@@ -201,30 +197,43 @@ function bootstrap(): void {
     lastAudioFxId = 0;
     world.start();
     syncVisuals();
-    hud.showToast(`新しい試合を開始しました (seed: ${currentSeed})`);
+    hud.showToast(`再戦 (${STAGE_PRESETS[world.getStageId()].shortLabel})`);
   };
 
-  const openManager = (tab?: ManagerTab): void => {
+  const openManager = (tab?: DockTab): void => {
     input.exitPointerLock();
-    managerPanel.open(tab);
+    const scene = world.sceneGraph.getState();
+    if (scene === 'title') {
+      world.setControlMode('spectate');
+      world.start();
+    } else if (scene === 'gameover') {
+      world.setCustomRoster(null);
+      world.resetMatch(currentSeed, world.getStageId());
+      world.setControlMode('spectate');
+      world.start();
+    }
+    if (tab) {
+      quickDock.setTab(tab);
+    }
+    quickDockUserOverride = true;
     syncVisuals();
   };
 
   const closeManager = (): void => {
-    managerPanel.close();
+    quickDockUserOverride = false;
     syncVisuals();
   };
 
-  const runQuickMatch = (count = 1, contracts: readonly ContractId[] = []) => {
-    const summary = world.simulateQuickMatches(count, contracts);
-    managerPanel.setQuickMatchSummary(summary);
+  const runQuickMatch = (count = 1) => {
+    const summary = world.simulateQuickMatches(count);
+    quickDock.setQuickMatchSummary(summary);
     syncVisuals();
     return summary;
   };
 
   const runBenchmark = (matches = 10) => {
     const report = world.runBenchmark(matches);
-    managerPanel.setBenchmarkReport(report);
+    quickDock.setBenchmarkReport(report);
     syncVisuals();
     return report;
   };
@@ -234,11 +243,13 @@ function bootstrap(): void {
     {
       onStartManual: () => {
         world.setControlMode('manual');
+        quickDockUserOverride = null;
         world.start();
         syncVisuals();
       },
       onStartSpectate: () => {
         world.setControlMode('spectate');
+        quickDockUserOverride = null;
         world.start();
         syncVisuals();
       },
@@ -254,9 +265,7 @@ function bootstrap(): void {
           STAGE_IDS[(currentIdx + 1) % STAGE_IDS.length] ?? 'large';
         const wasTitle = world.sceneGraph.getState() === 'title';
         applyStage(nextStage, !wasTitle);
-        hud.showToast(
-          `ステージを「${STAGE_PRESETS[nextStage].label}」に切替えました`,
-        );
+        hud.showToast(`ステージ: ${STAGE_PRESETS[nextStage].shortLabel}`);
       },
       onLoadSaved: () => {
         loadFromStorage();
@@ -266,9 +275,7 @@ function bootstrap(): void {
           world.getMetrics().controlMode === 'manual' ? 'spectate' : 'manual';
         applyControlMode(nextMode);
         hud.showToast(
-          nextMode === 'spectate'
-            ? 'AI観戦モード（俯瞰）に切替えました'
-            : '手動操作モード（TPS）に切替えました',
+          nextMode === 'spectate' ? 'AI観戦モード' : '手動TPSモード',
         );
       },
       onToggleSimSpeed: () => {
@@ -281,9 +288,7 @@ function bootstrap(): void {
         soundEngine.unlock();
         const nextSound = !world.soundEnabled;
         applySoundEnabled(nextSound);
-        hud.showToast(
-          nextSound ? '効果音を ON にしました' : '効果音を OFF にしました',
-        );
+        hud.showToast(nextSound ? '音: ON' : '音: OFF');
       },
       onToggleQuickDock: () => {
         const currentOpen = resolveDockOpen(world.getMetrics().controlMode);
@@ -318,7 +323,27 @@ function bootstrap(): void {
     hasSavedInitial,
   );
 
-  const managerPanel = new ManagerPanel(appEl, {
+  const canvasEl =
+    appEl.querySelector<HTMLCanvasElement>('canvas.stage-canvas') ?? appEl;
+  const input = new InputController({
+    canvas: canvasEl,
+    touchContainer: hud.getTouchContainer(),
+    getTpsYaw: () => renderer.getTpsYaw(),
+    addTpsYaw: (deltaYaw) => {
+      renderer.setTpsYaw(renderer.getTpsYaw() + deltaYaw);
+    },
+    isManualPlaying: () => {
+      const m = world.getMetrics();
+      const dockOpen = resolveDockOpen(m.controlMode);
+      if (dockOpen) return false;
+      return m.sceneState === 'playing' && m.controlMode === 'manual';
+    },
+    onPointerLockChange: (locked) => {
+      hud.setPointerLocked(locked);
+    },
+  });
+
+  const quickDock = new QuickTuneDock(hud.getDockContainer(), {
     getCareer: () => world.getCareer(),
     getPendingIdleCredits: () => world.getPendingIdleCredits(Date.now()),
     onClaimIdleCredits: () => {
@@ -331,15 +356,16 @@ function bootstrap(): void {
       if (added > 0) syncVisuals();
       return added;
     },
-    onStartLeagueMatch: (mode, options) => {
+    onStartLeagueMatch: (mode) => {
       currentSeed = (currentSeed + 17) >>> 0;
-      world.startLeagueMatch(mode, currentSeed, options);
+      world.startLeagueMatch(mode, currentSeed);
       lastAudioFxId = 0;
-      quickDockUserOverride = null;
+      quickDockUserOverride = mode === 'manual' ? false : null;
       syncVisuals();
-      hud.showToast(`${world.getMetrics().leagueName} のリーグ戦を開始`);
+      hud.showToast(`${world.getMetrics().leagueName} 開戦`);
     },
-    onQuickMatch: (count, contracts) => runQuickMatch(count, contracts),
+    onQuickMatch: (count) => runQuickMatch(count),
+    onRunBenchmark: (matches) => runBenchmark(matches),
     getArenaCard: () => getOrCreateArenaCard(),
     onDrawArenaCard: () => {
       currentArenaCard = world.generateArenaCard();
@@ -352,7 +378,7 @@ function bootstrap(): void {
         lastAudioFxId = 0;
         syncVisuals();
         hud.showToast(
-          `AI賭場スタート：${side === 'white' ? '白' : '黒'}へ ${betCredits} CR ベット`,
+          `賭場開始: ${side === 'white' ? '白' : '黒'} ${betCredits}CR`,
         );
       }
       return ok;
@@ -372,13 +398,15 @@ function bootstrap(): void {
       if (ok) syncVisuals();
       return ok;
     },
-    onBuyPointsCap: (memberId) => {
-      const ok = world.buyPointsCap(memberId);
-      if (ok) syncVisuals();
-      return ok;
-    },
     onSelectShotPattern: (memberId, pattern) => {
       const ok = world.setShotPattern(memberId, pattern);
+      if (ok) {
+        syncVisuals();
+      }
+      return ok;
+    },
+    onBuyPointsCap: (memberId) => {
+      const ok = world.buyPointsCap(memberId);
       if (ok) syncVisuals();
       return ok;
     },
@@ -392,72 +420,12 @@ function bootstrap(): void {
       if (ok) syncVisuals();
       return ok;
     },
-    onRunBenchmark: (matches) => runBenchmark(matches),
-    onNotify: (message) => {
-      hud.showToast(message);
-    },
-    onOpenStateChange: () => {
-      syncVisuals();
-    },
-  });
-
-  const canvasEl =
-    appEl.querySelector<HTMLCanvasElement>('canvas.stage-canvas') ?? appEl;
-  const input = new InputController({
-    canvas: canvasEl,
-    touchContainer: hud.getTouchContainer(),
-    getTpsYaw: () => renderer.getTpsYaw(),
-    addTpsYaw: (deltaYaw) => {
-      renderer.setTpsYaw(renderer.getTpsYaw() + deltaYaw);
-    },
-    isManualPlaying: () => {
-      if (managerPanel.isOpen()) return false;
-      const m = world.getMetrics();
-      return m.sceneState === 'playing' && m.controlMode === 'manual';
-    },
-    onPointerLockChange: (locked) => {
-      hud.setPointerLocked(locked);
-    },
-  });
-
-  const quickDock = new QuickTuneDock(hud.getDockContainer(), {
-    getCareer: () => world.getCareer(),
-    onAdjustParam: (memberId, key, delta) => {
-      const ok = world.adjustParam(memberId, key, delta);
-      if (ok) syncVisuals();
-      return ok;
-    },
-    onResetParams: (memberId) => {
-      const ok = world.resetParams(memberId);
-      if (ok) syncVisuals();
-      return ok;
-    },
-    onApplyPreset: (memberId, preset) => {
-      const ok = world.applyPreset(memberId, preset);
-      if (ok) syncVisuals();
-      return ok;
-    },
-    onSelectShotPattern: (memberId, pattern) => {
-      const ok = world.setShotPattern(memberId, pattern);
-      if (ok) {
-        hud.showToast(
-          `${memberId.toUpperCase()} の弾種を変更し即時反映しました`,
-        );
-        syncVisuals();
-      }
-      return ok;
-    },
-    onUpdatePrompt: (memberId, slotIndex, patch) => {
-      const ok = world.updatePrompt(memberId, slotIndex, patch);
-      if (ok) syncVisuals();
-      return ok;
-    },
-    onOpenManager: (tab) => {
-      openManager(tab);
-    },
     onToggleOpen: (open) => {
       quickDockUserOverride = open;
       syncVisuals();
+    },
+    onNotify: (message) => {
+      hud.showToast(message);
     },
   });
 
@@ -474,26 +442,44 @@ function bootstrap(): void {
     return Math.atan2(rightDot, fwdDot);
   };
 
-  const syncVisuals = (): void => {
-    const metrics = world.getMetrics();
-    const allowTouch =
-      !managerPanel.isOpen() &&
-      metrics.sceneState === 'playing' &&
-      metrics.controlMode === 'manual';
-    input.setTouchVisible(allowTouch);
+  const syncDockAndInsets = (
+    metrics: ReturnType<typeof world.getMetrics>,
+  ): void => {
     const dockOpen = resolveDockOpen(metrics.controlMode);
     const dockSceneVisible =
+      metrics.sceneState === 'playing' && metrics.matchKind !== 'arena';
+    const collapsedBarVisible =
+      dockSceneVisible && metrics.controlMode === 'spectate';
+
+    quickDock.setState(dockOpen, dockSceneVisible, collapsedBarVisible);
+    hud.setQuickDockOpen(dockSceneVisible && dockOpen);
+    hud.setDockFeedSuppressed(
+      dockSceneVisible && dockOpen && window.innerWidth < 900,
+    );
+
+    const allowTouch =
       metrics.sceneState === 'playing' &&
-      metrics.matchKind !== 'arena' &&
-      !managerPanel.isOpen();
-    quickDock.setState(dockOpen, dockSceneVisible);
-    hud.setQuickDockOpen(dockOpen && metrics.matchKind !== 'arena');
+      metrics.controlMode === 'manual' &&
+      !dockOpen;
+    input.setTouchVisible(allowTouch);
+
+    if (dockSceneVisible && metrics.controlMode === 'spectate') {
+      if (window.innerWidth < 900) {
+        renderer.setOverviewInsets(0, dockOpen ? 0.44 : 0.06);
+      } else {
+        renderer.setOverviewInsets(dockOpen ? 0.14 : 0, 0);
+      }
+    } else {
+      renderer.setOverviewInsets(0, 0);
+    }
+  };
+
+  const syncVisuals = (): void => {
+    const metrics = world.getMetrics();
+    syncDockAndInsets(metrics);
     hud.setSoundEnabled(world.soundEnabled);
     renderer.sync(world);
     hud.update(metrics, world.getCommentary(), computeGoalRelAngleRad(metrics));
-    if (managerPanel.isOpen()) {
-      managerPanel.render();
-    }
     if (renderEnabled) {
       renderer.render();
     }
@@ -552,15 +538,14 @@ function bootstrap(): void {
   });
 
   if (!opts.autostart && hasSavedInitial) {
-    hud.showToast(
-      '保存データがあります。「続きから」で再開・放置収益回収ができます',
-    );
+    hud.showToast('保存データあり（「続きから」で再開）');
   }
 
   syncVisuals();
 
   window.addEventListener('resize', () => {
     renderer.resize(appEl.clientWidth, appEl.clientHeight);
+    syncDockAndInsets(world.getMetrics());
     if (renderEnabled) {
       renderer.render();
     }
@@ -605,17 +590,15 @@ function bootstrap(): void {
     lastFrameAt = now;
     lastRenderAt = now;
 
-    if (managerPanel.isOpen()) {
-      return;
-    }
-
     const maxDt = WORLD_CONFIG.fixedDt * WORLD_CONFIG.maxSubstepsPerFrame;
     const clampedDt = Math.min(Math.max(0, rawDt), maxDt);
 
     const beforeMetrics = world.getMetrics();
+    const dockOpenBefore = resolveDockOpen(beforeMetrics.controlMode);
     if (
       beforeMetrics.sceneState === 'playing' &&
-      beforeMetrics.controlMode === 'manual'
+      beforeMetrics.controlMode === 'manual' &&
+      !dockOpenBefore
     ) {
       input.stepYaw(clampedDt);
       const cmd = input.getCommand(
@@ -642,14 +625,7 @@ function bootstrap(): void {
     }
 
     const metrics = world.getMetrics();
-    input.setTouchVisible(
-      metrics.sceneState === 'playing' && metrics.controlMode === 'manual',
-    );
-    const dockOpen = resolveDockOpen(metrics.controlMode);
-    const dockSceneVisible =
-      metrics.sceneState === 'playing' && metrics.matchKind !== 'arena';
-    quickDock.setState(dockOpen, dockSceneVisible);
-    hud.setQuickDockOpen(dockOpen && metrics.matchKind !== 'arena');
+    syncDockAndInsets(metrics);
     renderer.sync(world);
     hud.update(metrics, world.getCommentary(), computeGoalRelAngleRad(metrics));
     if (renderEnabled) {

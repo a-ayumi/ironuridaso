@@ -20,15 +20,18 @@ async function captureShot(browser, port, spec) {
 
   await page.evaluate((mode) => {
     const g = window.__game;
-    if (mode === 'dock') {
-      g.setQuickDockOpen(true);
+    if (mode === 'roster') {
+      g.openManager('roster');
+      g.fastForward(12);
+    } else if (mode === 'league') {
+      g.openManager('league');
       g.fastForward(12);
     } else if (mode === 'arena') {
-      g.setQuickDockOpen(false);
       g.openManager('arena');
-    } else if (mode === 'league') {
+      g.fastForward(12);
+    } else if (mode === 'manual') {
       g.setQuickDockOpen(false);
-      g.openManager('league');
+      g.fastForward(1.5);
     }
     return new Promise((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(resolve));
@@ -45,7 +48,7 @@ async function main() {
   const outDir = process.argv[3] || '.tmp/captures';
   const rawBaseName = process.argv[4];
   const prefix =
-    !rawBaseName || rawBaseName === 'baseline' ? 'stage-f' : rawBaseName;
+    !rawBaseName || rawBaseName === 'baseline' ? 'stage-g' : rawBaseName;
 
   fs.mkdirSync(outDir, { recursive: true });
   const srv = await startStaticServer(distDir);
@@ -55,24 +58,17 @@ async function main() {
     const shots = [
       {
         query: '?seed=42&autostart=1&mode=spectate&stage=large',
-        action: 'dock',
-        width: 1280,
-        height: 800,
-        outFile: path.join(outDir, `${prefix}-dock-pc.png`),
-      },
-      {
-        query: '?seed=42&autostart=1&mode=spectate&stage=large',
-        action: 'dock',
+        action: 'roster',
         width: 390,
         height: 844,
-        outFile: path.join(outDir, `${prefix}-dock-mobile.png`),
+        outFile: path.join(outDir, `${prefix}-roster-mobile.png`),
       },
       {
         query: '?seed=42&autostart=1&mode=spectate&stage=large',
-        action: 'arena',
-        width: 1280,
-        height: 800,
-        outFile: path.join(outDir, `${prefix}-arena-pc.png`),
+        action: 'league',
+        width: 390,
+        height: 844,
+        outFile: path.join(outDir, `${prefix}-league-mobile.png`),
       },
       {
         query: '?seed=42&autostart=1&mode=spectate&stage=large',
@@ -82,18 +78,25 @@ async function main() {
         outFile: path.join(outDir, `${prefix}-arena-mobile.png`),
       },
       {
-        query: '?seed=42&autostart=1&mode=spectate&stage=large',
-        action: 'league',
-        width: 1280,
-        height: 800,
-        outFile: path.join(outDir, `${prefix}-league-pc.png`),
+        query: '?seed=42&autostart=1&mode=manual&stage=maze',
+        action: 'manual',
+        width: 390,
+        height: 844,
+        outFile: path.join(outDir, `${prefix}-manual-mobile.png`),
       },
       {
         query: '?seed=42&autostart=1&mode=spectate&stage=large',
-        action: 'league',
-        width: 390,
-        height: 844,
-        outFile: path.join(outDir, `${prefix}-league-mobile.png`),
+        action: 'roster',
+        width: 1280,
+        height: 800,
+        outFile: path.join(outDir, `${prefix}-roster-pc.png`),
+      },
+      {
+        query: '?seed=42&autostart=1&mode=spectate&stage=large',
+        action: 'arena',
+        width: 1280,
+        height: 800,
+        outFile: path.join(outDir, `${prefix}-arena-pc.png`),
       },
     ];
 
