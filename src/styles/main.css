@@ -29,6 +29,14 @@ body {
   overflow: hidden;
 }
 
+@supports (height: 100dvh) {
+  html,
+  body,
+  #app {
+    height: 100dvh;
+  }
+}
+
 .stage-canvas {
   display: block;
   width: 100%;
@@ -43,7 +51,10 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: var(--space-sm);
+  padding: calc(var(--space-sm) + env(safe-area-inset-top, 0px))
+    calc(var(--space-sm) + env(safe-area-inset-right, 0px))
+    calc(var(--space-sm) + env(safe-area-inset-bottom, 0px))
+    calc(var(--space-sm) + env(safe-area-inset-left, 0px));
   gap: var(--space-xs);
 }
 
@@ -162,11 +173,10 @@ body {
   justify-content: space-between;
   gap: var(--space-xs) var(--space-sm);
   padding: 5px 10px;
-  background: var(--color-surface-glass);
+  background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-panel);
-  backdrop-filter: blur(10px);
   z-index: 6;
 }
 
@@ -180,10 +190,11 @@ body {
 
 .hud-timer-box {
   display: inline-flex;
-  align-items: baseline;
-  padding: 2px 7px;
-  background: var(--color-pill-bg);
-  border: 1px solid var(--color-border-subtle);
+  align-items: center;
+  justify-content: center;
+  padding: 3px 8px;
+  background: var(--color-surface-deep);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   flex-shrink: 0;
 }
@@ -207,13 +218,16 @@ body {
 }
 
 .hud-timer-value {
-  font-family: var(--font-mono);
-  font-size: 14px;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
   font-weight: 700;
-  letter-spacing: 0.02em;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
   color: var(--color-text);
-  min-width: 46px;
+  min-width: 48px;
   text-align: right;
+  text-rendering: geometricPrecision;
 }
 
 .hud-turf-wrap {
@@ -229,7 +243,8 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
@@ -631,7 +646,10 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-md);
+  padding: calc(var(--space-md) + env(safe-area-inset-top, 0px))
+    calc(var(--space-md) + env(safe-area-inset-right, 0px))
+    calc(var(--space-md) + env(safe-area-inset-bottom, 0px))
+    calc(var(--space-md) + env(safe-area-inset-left, 0px));
   background: var(--color-backdrop);
   backdrop-filter: blur(8px);
   z-index: 12;
@@ -1305,10 +1323,18 @@ body {
   padding: 5px 8px;
 }
 
-/* モバイル・狭幅（390x844 メイン 1行バー + 下部密着シート） */
+/* モバイル・狭幅（390x844 メイン 1行バー + 下部密着シート + セーフエリア保護） */
 @media (max-width: 899px) {
+  .hud-root {
+    padding: calc(14px + env(safe-area-inset-top, 0px))
+      calc(10px + env(safe-area-inset-right, 0px))
+      calc(12px + env(safe-area-inset-bottom, 0px))
+      calc(10px + env(safe-area-inset-left, 0px));
+    gap: 4px;
+  }
+
   .hud-bottom {
-    padding-bottom: 42px;
+    padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
   }
 
   .quick-dock {
@@ -1320,7 +1346,10 @@ body {
     width: 100%;
     max-width: none;
     height: auto;
-    max-height: 44dvh;
+    max-height: calc(46dvh + env(safe-area-inset-bottom, 0px));
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     border-left: none;
     border-right: none;
@@ -1357,8 +1386,8 @@ body {
 
   .hud-topbar {
     flex-wrap: nowrap;
-    padding: 4px 6px;
-    gap: 4px;
+    padding: 5px 8px;
+    gap: 6px;
   }
 
   .hud-status-row {
@@ -1366,12 +1395,12 @@ body {
   }
 
   .hud-timer-box {
-    padding: 2px 5px;
+    padding: 3px 7px;
   }
 
   .hud-timer-value {
-    font-size: 12px;
-    min-width: 38px;
+    font-size: 14px;
+    min-width: 44px;
   }
 
   .hud-turf-wrap {
@@ -1381,7 +1410,7 @@ body {
   }
 
   .hud-team-readout {
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .hud-ink-track {
@@ -1400,11 +1429,6 @@ body {
 }
 
 @media (max-width: 640px) {
-  .hud-root {
-    padding: 6px;
-    gap: 4px;
-  }
-
   .hud-card {
     padding: var(--space-md);
   }
