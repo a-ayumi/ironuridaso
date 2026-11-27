@@ -64,6 +64,7 @@ flowchart LR
   m_src_main_ts --> m_src_audio_soundEngine_ts
   m_src_main_ts --> m_src_config_constants_ts
   m_src_main_ts --> m_src_core_progression_ts
+  m_src_main_ts --> m_src_core_saveSchema_ts
   m_src_main_ts --> m_src_core_world_ts
   m_src_main_ts --> m_src_debug_debugBridge_ts
   m_src_main_ts --> m_src_render_dioramaRenderer_ts
@@ -83,6 +84,7 @@ flowchart LR
   m_src_ui_quickTuneDock_ts --> m_src_core_world_ts
   m_src_ui_quickTuneDock_ts --> m_src_ui_radarChart_ts
   m_src_ui_radarChart_ts --> m_src_core_progression_ts
+  m_tests_sim_test_ts --> m_src_audio_soundEngine_ts
   m_tests_sim_test_ts --> m_src_config_constants_ts
   m_tests_sim_test_ts --> m_src_core_arenaMap_ts
   m_tests_sim_test_ts --> m_src_core_navGraph_ts
