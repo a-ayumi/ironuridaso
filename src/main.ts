@@ -193,12 +193,14 @@ function bootstrap(): void {
   };
 
   const startRematch = (): void => {
+    soundEngine.unlock();
     currentSeed = (currentSeed + 1) >>> 0;
     world.setCustomRoster(null);
     world.resetMatch(currentSeed, world.getStageId());
     lastAudioFxId = 0;
     world.start();
     syncVisuals();
+    soundEngine.playUiConfirm();
     hud.showToast(`再戦 (${STAGE_PRESETS[world.getStageId()].shortLabel})`);
   };
 
@@ -259,16 +261,20 @@ function bootstrap(): void {
     appEl,
     {
       onStartManual: () => {
+        soundEngine.unlock();
         world.setControlMode('manual');
         quickDockUserOverride = null;
         world.start();
         syncVisuals();
+        soundEngine.playUiConfirm();
       },
       onStartSpectate: () => {
+        soundEngine.unlock();
         world.setControlMode('spectate');
         quickDockUserOverride = null;
         world.start();
         syncVisuals();
+        soundEngine.playUiConfirm();
       },
       onOpenManager: (tab) => {
         openManager(tab);
@@ -329,11 +335,13 @@ function bootstrap(): void {
       return added;
     },
     onStartLeagueMatch: (mode) => {
+      soundEngine.unlock();
       currentSeed = (currentSeed + 17) >>> 0;
       world.startLeagueMatch(mode, currentSeed);
       lastAudioFxId = 0;
       quickDockUserOverride = mode === 'manual' ? false : null;
       syncVisuals();
+      soundEngine.playUiConfirm();
       hud.showToast(`${world.getMetrics().leagueName} 開戦`);
     },
     onQuickMatch: (count) => runQuickMatch(count),
@@ -344,11 +352,13 @@ function bootstrap(): void {
       return currentArenaCard;
     },
     onStartArenaBet: (card, side, betCredits) => {
+      soundEngine.unlock();
       const ok = world.startArenaBetMatch(card, side, betCredits);
       if (ok) {
         currentArenaCard = null;
         lastAudioFxId = 0;
         syncVisuals();
+        soundEngine.playUiConfirm();
         hud.showToast(
           `賭場開始: ${side === 'white' ? '白' : '黒'} ${betCredits}CR`,
         );
@@ -396,9 +406,12 @@ function bootstrap(): void {
       applyQuality(world.quality === 'high' ? 'low' : 'high');
     },
     onToggleSound: () => {
-      soundEngine.unlock();
       const nextSound = !world.soundEnabled;
       applySoundEnabled(nextSound);
+      if (nextSound) {
+        soundEngine.unlock();
+        soundEngine.playUiConfirm();
+      }
       hud.showToast(nextSound ? '音: ON' : '音: OFF');
     },
     onTogglePause: () => {
@@ -549,13 +562,31 @@ function bootstrap(): void {
   });
 
   let lastInputAt = performance.now();
-  const markActive = () => {
+  const markActivityOnly = () => {
+    lastInputAt = performance.now();
+  };
+  const markUserGesture = () => {
     lastInputAt = performance.now();
     soundEngine.unlock();
   };
-  window.addEventListener('pointerdown', markActive, { passive: true });
-  window.addEventListener('pointermove', markActive, { passive: true });
-  window.addEventListener('keydown', markActive);
+  window.addEventListener('pointermove', markActivityOnly, { passive: true });
+  window.addEventListener('touchstart', markUserGesture, {
+    capture: true,
+    passive: true,
+  });
+  window.addEventListener('touchend', markUserGesture, {
+    capture: true,
+    passive: true,
+  });
+  window.addEventListener('pointerdown', markUserGesture, {
+    capture: true,
+    passive: true,
+  });
+  window.addEventListener('click', markUserGesture, {
+    capture: true,
+    passive: true,
+  });
+  window.addEventListener('keydown', markUserGesture, { capture: true });
 
   let lastFrameAt = performance.now();
   let lastRenderAt = 0;

@@ -5,7 +5,11 @@ interface WebkitAudioWindow extends Window {
   webkitAudioContext?: typeof AudioContext;
 }
 
-const MASTER_GAIN_LEVEL = 0.16;
+interface AudioSessionNavigator extends Navigator {
+  audioSession?: { type?: string };
+}
+
+const MASTER_GAIN_LEVEL = 0.58;
 const MAX_ACTIVE_VOICES = 14;
 
 const COOLDOWN_MS: Record<FxEvent['kind'], number> = {
@@ -28,8 +32,23 @@ export class SoundEngine {
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private enabled = true;
+  private unlockedOnce = false;
   private activeVoices = 0;
   private readonly lastPlayedAt = new Map<string, number>();
+
+  private setPlaybackAudioSession(): void {
+    if (typeof navigator === 'undefined') {
+      return;
+    }
+    try {
+      const nav = navigator as AudioSessionNavigator;
+      if (nav.audioSession && nav.audioSession.type !== 'playback') {
+        nav.audioSession.type = 'playback';
+      }
+    } catch {
+      // Safari 17 未満・非対応環境では無視
+    }
+  }
 
   isEnabled(): boolean {
     return this.enabled;
@@ -54,11 +73,12 @@ export class SoundEngine {
     if (!this.enabled) {
       return;
     }
+    this.setPlaybackAudioSession();
     const ctx = this.ensureContext();
     if (!ctx) {
       return;
     }
-    if (ctx.state === 'suspended') {
+    if (ctx.state !== 'running') {
       try {
         const res = ctx.resume();
         if (res && typeof res.catch === 'function') {
@@ -69,6 +89,48 @@ export class SoundEngine {
       } catch {
         // 無視
       }
+    }
+    if (!this.unlockedOnce || ctx.state !== 'running') {
+      try {
+        const buf = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.start(0);
+        this.unlockedOnce = true;
+      } catch {
+        // 無音バッファ再生不可環境は無視
+      }
+    }
+  }
+
+  playUiConfirm(): void {
+    if (!this.enabled) {
+      return;
+    }
+    this.unlock();
+    const ctx = this.ctx;
+    if (!ctx || !this.masterGain) {
+      return;
+    }
+    try {
+      this.playTone(ctx, this.masterGain, {
+        type: 'triangle',
+        startFreq: 660,
+        endFreq: 880,
+        duration: 0.055,
+        gain: 0.36,
+      });
+      this.playTone(ctx, this.masterGain, {
+        type: 'triangle',
+        startFreq: 880,
+        endFreq: 1046,
+        duration: 0.07,
+        gain: 0.32,
+        delay: 0.045,
+      });
+    } catch {
+      // 再生例外は無視
     }
   }
 
@@ -116,7 +178,18 @@ export class SoundEngine {
       const ctx = new Ctor();
       const master = ctx.createGain();
       master.gain.value = this.enabled ? MASTER_GAIN_LEVEL : 0;
-      master.connect(ctx.destination);
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -12;
+        comp.knee.value = 18;
+        comp.ratio.value = 6;
+        comp.attack.value = 0.004;
+        comp.release.value = 0.12;
+        master.connect(comp);
+        comp.connect(ctx.destination);
+      } else {
+        master.connect(ctx.destination);
+      }
       this.ctx = ctx;
       this.masterGain = master;
       this.noiseBuffer = this.createNoiseBuffer(ctx);
@@ -265,7 +338,7 @@ export class SoundEngine {
           startFreq: 520,
           endFreq: 240,
           duration: 0.06,
-          gain: 0.28,
+          gain: 0.42,
         });
         break;
       case 'spread':
@@ -274,9 +347,9 @@ export class SoundEngine {
           startFreq: 350,
           endFreq: 160,
           duration: 0.08,
-          gain: 0.26,
+          gain: 0.4,
         });
-        this.playNoise(ctx, dest, 0.065, 0.18, 1200);
+        this.playNoise(ctx, dest, 0.065, 0.32, 1200);
         break;
       case 'burst':
         this.playTone(ctx, dest, {
@@ -284,7 +357,7 @@ export class SoundEngine {
           startFreq: 740,
           endFreq: 420,
           duration: 0.045,
-          gain: 0.16,
+          gain: 0.28,
         });
         break;
       case 'sniper':
@@ -293,7 +366,7 @@ export class SoundEngine {
           startFreq: 1180,
           endFreq: 300,
           duration: 0.14,
-          gain: 0.2,
+          gain: 0.34,
         });
         break;
       case 'lob':
@@ -302,7 +375,7 @@ export class SoundEngine {
           startFreq: 220,
           endFreq: 88,
           duration: 0.13,
-          gain: 0.36,
+          gain: 0.5,
         });
         break;
     }
@@ -314,7 +387,7 @@ export class SoundEngine {
       startFreq: 420,
       endFreq: 690,
       duration: 0.048,
-      gain: 0.14,
+      gain: 0.26,
     });
   }
 
@@ -324,7 +397,7 @@ export class SoundEngine {
       startFreq: 170,
       endFreq: 265,
       duration: 0.095,
-      gain: 0.16,
+      gain: 0.28,
     });
   }
 
@@ -334,9 +407,9 @@ export class SoundEngine {
       startFreq: 300,
       endFreq: 72,
       duration: 0.18,
-      gain: 0.28,
+      gain: 0.44,
     });
-    this.playNoise(ctx, dest, 0.09, 0.22, 900);
+    this.playNoise(ctx, dest, 0.09, 0.34, 900);
   }
 
   private playCountdown(ctx: AudioContext, dest: GainNode): void {
@@ -345,7 +418,7 @@ export class SoundEngine {
       startFreq: 880,
       endFreq: 840,
       duration: 0.055,
-      gain: 0.22,
+      gain: 0.36,
     });
   }
 
@@ -363,7 +436,7 @@ export class SoundEngine {
         startFreq: freq,
         endFreq: freq * 1.01,
         duration: 0.16,
-        gain: 0.26,
+        gain: 0.4,
         delay: i * stepSec,
       });
     }

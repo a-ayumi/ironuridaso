@@ -68,6 +68,9 @@
   - `maze`(20x20/90s) seed 42: `elapsed=7.7667s`（白 `26.8%` vs 黒 `15.2%`, winner=`white`, `maze_goal`, `reach=1`, `flatCut=0`）
   - `benchmark(10)`（D ルーキー）: `7勝/10戦（勝率 70%、平均白 51.2% vs 黒 40.0%）`
   - `quickMatch(2)`: `2勝2戦`、`+240 CR` / `+40 PT`
+- （2026-11-28 / スマホ Web Audio 解除＆音量調整）
+  - `src/audio/soundEngine.ts`: `navigator.audioSession.type = 'playback'` 設定、`ctx.state !== 'running'`（`'suspended'` / `'interrupted'` 両対応）＋1サンプル無音バッファ同期再生、`DynamicsCompressorNode` 接続とマスターゲイン・効果音ゲイン引き上げ、`playUiConfirm()` 追加。
+  - `src/main.ts`: capture 段階（`touchstart` / `touchend` / `pointerdown` / `click` / `keydown`）での `soundEngine.unlock()` 実行および開戦・音ON操作時の確認音再生。
 - （2026-11-28 / スマホ視認性調整＆アプリアイコン「ぬりだそ」・PWA対応）
   - `src/styles/main.css`: `100dvh` ＋ `env(safe-area-inset-*)` 上下余白確保、上部スコアバーの透過ブラー解除（`var(--color-surface)`）とサンセリフ等幅数値によるタイマー鮮明化。
   - `public/` & `index.html`: 白黒キューブ2体＋ペンキしぶき調の正方形アイコン原画から `icon-512.png` / `icon-192.png` / `apple-touch-icon.png` (180x180) / `favicon.png` (64x64) と相対パス指定 `manifest.webmanifest`（`short_name: "ぬりだそ"`, `display: "standalone"`）を追加。
