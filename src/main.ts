@@ -393,11 +393,6 @@ function bootstrap(): void {
       if (ok) syncVisuals();
       return ok;
     },
-    onApplyPreset: (memberId, preset) => {
-      const ok = world.applyPreset(memberId, preset);
-      if (ok) syncVisuals();
-      return ok;
-    },
     onSelectShotPattern: (memberId, pattern) => {
       const ok = world.setShotPattern(memberId, pattern);
       if (ok) {
@@ -465,7 +460,7 @@ function bootstrap(): void {
 
     if (dockSceneVisible && metrics.controlMode === 'spectate') {
       if (window.innerWidth < 900) {
-        renderer.setOverviewInsets(0, dockOpen ? 0.44 : 0.06);
+        renderer.setOverviewInsets(0, dockOpen ? 0.36 : 0.06);
       } else {
         renderer.setOverviewInsets(dockOpen ? 0.14 : 0, 0);
       }

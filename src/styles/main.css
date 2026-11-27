@@ -405,6 +405,10 @@ body {
   color: var(--color-text);
 }
 
+.hud-button-hidden {
+  display: none;
+}
+
 /* 設定ポップオーバー＆賭けチケット */
 .hud-settings-wrap {
   position: relative;
@@ -1042,58 +1046,80 @@ body {
   color: var(--color-text);
 }
 
-/* 育成タブ: 六角形＋6項目ステッパ横並び */
-.dock-hex-row {
-  display: grid;
-  grid-template-columns: 142px minmax(0, 1fr);
-  gap: 6px;
+/* 育成タブ: 中央六角形＋6頂点直接 [- ラベル値 +] チップ一体構成 */
+.dock-hex-stage {
+  position: relative;
+  width: 100%;
+  max-width: 316px;
+  height: 158px;
+  margin: 0 auto;
+  display: flex;
   align-items: center;
+  justify-content: center;
 }
 
-.dock-param-col {
-  display: flex;
-  flex-direction: column;
+.dock-hex-stage .radar-canvas {
+  max-width: 106px;
+}
+
+.dock-hex-node {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
   gap: 2px;
-}
-
-.quick-param-cell {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px 4px;
-  background: var(--color-pill-bg);
-  border: 1px solid var(--color-border-subtle);
+  padding: 1px 2px;
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-xs);
+  z-index: 2;
 }
 
-.quick-param-name {
-  flex: 1 1 auto;
+.dock-hex-val {
+  font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
-  color: var(--color-text-muted);
+  color: var(--color-text);
+  padding: 0 2px;
   white-space: nowrap;
 }
 
-.quick-param-val {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--color-text);
-  min-width: 15px;
-  text-align: center;
+.dock-hex-node-0 {
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.dock-hex-node-1 {
+  top: 30px;
+  right: 0;
+}
+
+.dock-hex-node-2 {
+  bottom: 30px;
+  right: 0;
+}
+
+.dock-hex-node-3 {
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.dock-hex-node-4 {
+  bottom: 30px;
+  left: 0;
+}
+
+.dock-hex-node-5 {
+  top: 30px;
+  left: 0;
 }
 
 .quick-param-step {
-  padding: 1px 6px;
-  min-width: 22px;
+  padding: 1px 5px;
+  min-width: 18px;
   line-height: 1.2;
   text-align: center;
-}
-
-.dock-chip-row {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 3px;
 }
 
 .quick-dock-shot-grid {
@@ -1217,20 +1243,6 @@ body {
 }
 
 /* AI賭場タブ */
-.dock-arena-title {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--color-text);
-  padding: 3px 6px;
-  background: var(--color-pill-bg);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xs);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .arena-vs-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1301,7 +1313,7 @@ body {
   padding: 5px 8px;
 }
 
-/* モバイル・狭幅（390x844 メイン下部固定シートレイアウト） */
+/* モバイル・狭幅（390x844 メイン 1行バー + 下部密着シート） */
 @media (max-width: 899px) {
   .quick-dock {
     position: fixed;
@@ -1311,8 +1323,8 @@ body {
     bottom: 0;
     width: 100%;
     max-width: none;
-    height: 47dvh;
-    max-height: 400px;
+    height: auto;
+    max-height: 44dvh;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     border-left: none;
     border-right: none;
@@ -1326,13 +1338,41 @@ body {
   }
 
   .hud-topbar {
-    padding: 5px 8px;
+    flex-wrap: nowrap;
+    padding: 4px 6px;
     gap: 4px;
   }
 
+  .hud-status-row {
+    gap: 5px;
+  }
+
+  .hud-timer-box {
+    padding: 2px 5px;
+  }
+
+  .hud-timer-value {
+    font-size: 12px;
+    min-width: 38px;
+  }
+
+  .hud-turf-wrap {
+    flex: 1 1 80px;
+    min-width: 78px;
+    gap: 4px;
+  }
+
+  .hud-team-readout {
+    font-size: 10px;
+  }
+
+  .hud-ink-track {
+    width: 30px;
+  }
+
   .hud-controls {
-    width: 100%;
-    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 3px;
   }
 }
 

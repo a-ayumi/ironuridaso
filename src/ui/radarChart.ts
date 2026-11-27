@@ -25,6 +25,7 @@ export interface RadarAxis {
 export interface RadarChartOptions {
   readonly size?: number;
   readonly readonly?: boolean;
+  readonly hideLabels?: boolean;
   readonly onAdjust?: (key: string, delta: number) => void;
 }
 
@@ -42,6 +43,8 @@ export class RadarChart {
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly logicalSize: number;
   private readonly isReadonly: boolean;
+  private readonly hideLabels: boolean;
+  private readonly maxRadius: number;
 
   private readonly onAdjust?: (key: string, delta: number) => void;
   private axes: readonly RadarAxis[] = [];
@@ -52,6 +55,8 @@ export class RadarChart {
     this.onAdjust = options.onAdjust;
     this.logicalSize = options.size ?? VIEW_SIZE;
     this.isReadonly = Boolean(options.readonly);
+    this.hideLabels = Boolean(options.hideLabels);
+    this.maxRadius = this.hideLabels ? 88 : MAX_RADIUS;
 
     this.element = document.createElement('div');
     this.element.className = 'radar-wrap';
@@ -130,7 +135,7 @@ export class RadarChart {
       ctx.beginPath();
       for (let i = 0; i < count; i++) {
         const angle = this.axisAngle(i, count);
-        const r = MAX_RADIUS * level;
+        const r = this.maxRadius * level;
         const px = CENTER + Math.cos(angle) * r;
         const py = CENTER + Math.sin(angle) * r;
         if (i === 0) ctx.moveTo(px, py);
@@ -148,8 +153,8 @@ export class RadarChart {
       const angle = this.axisAngle(i, count);
       ctx.moveTo(CENTER, CENTER);
       ctx.lineTo(
-        CENTER + Math.cos(angle) * MAX_RADIUS,
-        CENTER + Math.sin(angle) * MAX_RADIUS,
+        CENTER + Math.cos(angle) * this.maxRadius,
+        CENTER + Math.sin(angle) * this.maxRadius,
       );
     }
     ctx.strokeStyle = gridSubtle;
@@ -164,7 +169,7 @@ export class RadarChart {
       const span = Math.max(1, axis.max - axis.min);
       const rawRatio = clamp((axis.value - axis.min) / span, 0, 1);
       const radiusRatio = 0.1 + rawRatio * 0.9;
-      const r = MAX_RADIUS * radiusRatio;
+      const r = this.maxRadius * radiusRatio;
       const angle = this.axisAngle(i, count);
       vertices.push({
         x: CENTER + Math.cos(angle) * r,
@@ -208,20 +213,22 @@ export class RadarChart {
       ctx.lineWidth = this.isReadonly ? 1.5 : 2;
       ctx.stroke();
 
-      const angle = this.axisAngle(i, count);
-      const cos = Math.cos(angle);
-      const sin = Math.sin(angle);
-      const lx = CENTER + cos * LABEL_RADIUS;
-      const ly = CENTER + sin * LABEL_RADIUS;
-      if (Math.abs(cos) < 0.25) {
-        ctx.textAlign = 'center';
-      } else if (cos > 0) {
-        ctx.textAlign = 'left';
-      } else {
-        ctx.textAlign = 'right';
-      }
       ctx.fillStyle = textColor;
-      ctx.fillText(`${axis.label}${axis.value}`, lx, ly);
+      if (!this.hideLabels) {
+        const angle = this.axisAngle(i, count);
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        const lx = CENTER + cos * LABEL_RADIUS;
+        const ly = CENTER + sin * LABEL_RADIUS;
+        if (Math.abs(cos) < 0.25) {
+          ctx.textAlign = 'center';
+        } else if (cos > 0) {
+          ctx.textAlign = 'left';
+        } else {
+          ctx.textAlign = 'right';
+        }
+        ctx.fillText(`${axis.label}${axis.value}`, lx, ly);
+      }
     }
 
     ctx.restore();
@@ -268,7 +275,7 @@ export class RadarChart {
     const angle = this.axisAngle(axisIdx, count);
     const proj =
       (sx - CENTER) * Math.cos(angle) + (sy - CENTER) * Math.sin(angle);
-    const rawRatio = clamp(proj / MAX_RADIUS, 0, 1);
+    const rawRatio = clamp(proj / this.maxRadius, 0, 1);
     const normRatio = clamp((rawRatio - 0.1) / 0.9, 0, 1);
     const targetVal = Math.round(axis.min + normRatio * (axis.max - axis.min));
     const diff = targetVal - axis.value;

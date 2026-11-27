@@ -16,13 +16,10 @@ import {
   type MemberId,
   PARAM_KEYS,
   type ParamKey,
-  PRESET_IDS,
-  PRESET_LABELS,
   PROMPT_ACTION_SHORT_LABELS,
   PROMPT_ACTIONS,
   PROMPT_CONDITION_SHORT_LABELS,
   PROMPT_CONDITIONS,
-  type PresetId,
   type PromptAction,
   type PromptCondition,
   type PromptRule,
@@ -59,7 +56,6 @@ export interface QuickTuneDockCallbacks {
   ) => boolean;
   onAdjustParam: (memberId: MemberId, key: ParamKey, delta: number) => boolean;
   onResetParams: (memberId: MemberId) => boolean;
-  onApplyPreset: (memberId: MemberId, preset: PresetId) => boolean;
   onSelectShotPattern: (memberId: MemberId, pattern: ShotPatternId) => boolean;
   onBuyPointsCap: (memberId: MemberId) => boolean;
   onBuyPromptSlot: (memberId: MemberId) => boolean;
@@ -82,8 +78,8 @@ const SHORT_SHOT_LABELS: Record<ShotPatternId, string> = {
 };
 
 /**
- * メインページ常設・スマホ縦分割対応の白黒統合コマンドパネル（育成 / リーグ / AI賭場）。
- * モーダルや長文説明を排し、画面下シート（モバイル）または右ドック（PC）から直接全操作を行える。
+ * メインページ統合パネル（育成 / リーグ / AI賭場）。
+ * 育成タブは中央の六角形周囲 6 頂点へ [- ラベル値 +] を直接一体配置し、二重表示や説明を完全に省いている。
  */
 export class QuickTuneDock {
   private readonly callbacks: QuickTuneDockCallbacks;
@@ -115,7 +111,7 @@ export class QuickTuneDock {
     this.root.addEventListener('mousedown', stopPropagation);
     this.root.addEventListener('wheel', stopPropagation);
 
-    // 常設タブバー（格納時も1行表示）
+    // 常設タブバー
     const tabBar = document.createElement('div');
     tabBar.className = 'dock-tabbar';
 
@@ -157,7 +153,7 @@ export class QuickTuneDock {
     barRight.className = 'dock-bar-right';
     this.creditsEl = document.createElement('span');
     this.creditsEl.className = 'dock-cr-badge';
-    this.creditsEl.textContent = '120 CR';
+    this.creditsEl.textContent = '120CR';
 
     this.toggleBtn = document.createElement('button');
     this.toggleBtn.type = 'button';
@@ -229,7 +225,7 @@ export class QuickTuneDock {
 
   render(): void {
     const career = this.callbacks.getCareer();
-    this.creditsEl.textContent = `${career.credits} CR`;
+    this.creditsEl.textContent = `${career.credits}CR`;
 
     for (const id of ['roster', 'league', 'arena'] as const) {
       this.tabButtons[id].classList.toggle(
@@ -279,7 +275,7 @@ export class QuickTuneDock {
     const remain = Math.max(0, member.pointsCap - used);
     const costs = getUpgradeCosts(member);
 
-    // 行1: W-1 / W-2 切替 + 残pt + 上限+3
+    // 行1: W-1 / W-2 | 残 X/Y | 0(リセット) + 上限+3(CR)
     const topRow = document.createElement('div');
     topRow.className = 'dock-row-between';
 
@@ -300,30 +296,38 @@ export class QuickTuneDock {
     remainBadge.className = 'quick-dock-remain';
     remainBadge.textContent = `残 ${remain}/${member.pointsCap}`;
 
-    const capBtn = this.createBtn(
-      costs.pointsCapCr === null
-        ? '上限 MAX'
-        : `+${PROGRESSION_CONFIG.pointsCapStep}枠 (${costs.pointsCapCr})`,
-      costs.pointsCapCr !== null && career.credits >= costs.pointsCapCr,
-      () => {
-        if (this.callbacks.onBuyPointsCap(member.id)) {
-          this.callbacks.onNotify(
-            `${member.name} 上限 +${PROGRESSION_CONFIG.pointsCapStep}`,
-          );
-          this.render();
-        }
-      },
-      costs.pointsCapCr === null || career.credits < costs.pointsCapCr,
+    const capGroup = document.createElement('div');
+    capGroup.className = 'quick-dock-pill-group';
+    capGroup.append(
+      this.createBtn('0', false, () => {
+        this.callbacks.onResetParams(member.id);
+      }),
+      this.createBtn(
+        costs.pointsCapCr === null
+          ? 'MAX'
+          : `+${PROGRESSION_CONFIG.pointsCapStep}(${costs.pointsCapCr})`,
+        costs.pointsCapCr !== null && career.credits >= costs.pointsCapCr,
+        () => {
+          if (this.callbacks.onBuyPointsCap(member.id)) {
+            this.callbacks.onNotify(
+              `${member.name} 上限 +${PROGRESSION_CONFIG.pointsCapStep}`,
+            );
+            this.render();
+          }
+        },
+        costs.pointsCapCr === null || career.credits < costs.pointsCapCr,
+      ),
     );
 
-    topRow.append(memberGroup, remainBadge, capBtn);
+    topRow.append(memberGroup, remainBadge, capGroup);
 
-    // 行2: 左六角形 + 右6項目ステッパ（スマホでも横並び）
-    const hexRow = document.createElement('div');
-    hexRow.className = 'dock-hex-row';
+    // 中央: 六角形チャート + 6頂点直接 [- ラベル値 +] チップ
+    const hexStage = document.createElement('div');
+    hexStage.className = 'dock-hex-stage';
 
     const radar = new RadarChart({
-      size: 148,
+      size: 112,
+      hideLabels: true,
       onAdjust: (key, delta) => {
         this.callbacks.onAdjustParam(member.id, key as ParamKey, delta);
       },
@@ -336,21 +340,12 @@ export class QuickTuneDock {
       max: PROGRESSION_CONFIG.maxParamLevel,
     }));
     radar.update(axes, remain);
+    hexStage.append(radar.element);
 
-    const paramCol = document.createElement('div');
-    paramCol.className = 'dock-param-col';
-    for (const key of PARAM_KEYS) {
+    PARAM_KEYS.forEach((key, idx) => {
       const val = member.params[key];
-      const cell = document.createElement('div');
-      cell.className = 'quick-param-cell';
-
-      const nameEl = document.createElement('span');
-      nameEl.className = 'quick-param-name';
-      nameEl.textContent = SHORT_PARAM_LABELS[key];
-
-      const valEl = document.createElement('span');
-      valEl.className = 'quick-param-val';
-      valEl.textContent = String(val);
+      const node = document.createElement('div');
+      node.className = `dock-hex-node dock-hex-node-${idx}`;
 
       const decBtn = this.createBtn(
         '-',
@@ -363,6 +358,10 @@ export class QuickTuneDock {
       decBtn.classList.add('quick-param-step');
       decBtn.setAttribute('aria-label', `${SHORT_PARAM_LABELS[key]}を下げる`);
 
+      const valLabel = document.createElement('span');
+      valLabel.className = 'dock-hex-val';
+      valLabel.textContent = `${SHORT_PARAM_LABELS[key]}${val}`;
+
       const incBtn = this.createBtn(
         '+',
         false,
@@ -374,29 +373,11 @@ export class QuickTuneDock {
       incBtn.classList.add('quick-param-step');
       incBtn.setAttribute('aria-label', `${SHORT_PARAM_LABELS[key]}を上げる`);
 
-      cell.append(nameEl, decBtn, valEl, incBtn);
-      paramCol.append(cell);
-    }
+      node.append(decBtn, valLabel, incBtn);
+      hexStage.append(node);
+    });
 
-    hexRow.append(radar.element, paramCol);
-
-    // 行3: プリセット + リセット
-    const presetRow = document.createElement('div');
-    presetRow.className = 'dock-chip-row';
-    for (const p of PRESET_IDS) {
-      presetRow.append(
-        this.createBtn(PRESET_LABELS[p], false, () => {
-          this.callbacks.onApplyPreset(member.id, p);
-        }),
-      );
-    }
-    presetRow.append(
-      this.createBtn('0', false, () => {
-        this.callbacks.onResetParams(member.id);
-      }),
-    );
-
-    // 行4: 5種弾
+    // 5種弾
     const shotRow = document.createElement('div');
     shotRow.className = 'quick-dock-shot-grid';
     for (const id of SHOT_PATTERN_IDS) {
@@ -407,7 +388,7 @@ export class QuickTuneDock {
       );
     }
 
-    // 行5: IF-THEN 作戦プロンプト
+    // 作戦プロンプト
     const promptCol = document.createElement('div');
     promptCol.className = 'dock-prompt-col';
     for (let i = 0; i < member.promptSlots; i++) {
@@ -467,28 +448,28 @@ export class QuickTuneDock {
       member.promptSlots < PROGRESSION_CONFIG.maxPromptSlots &&
       costs.promptSlotCr !== null
     ) {
-      const unlockBtn = this.createBtn(
-        `+作戦枠2 (${costs.promptSlotCr}CR)`,
-        false,
-        () => {
-          if (this.callbacks.onBuyPromptSlot(member.id)) {
-            this.callbacks.onNotify(`${member.name} 作戦枠2を解放`);
-            this.render();
-          }
-        },
-        career.credits < costs.promptSlotCr,
+      promptCol.append(
+        this.createBtn(
+          `+作戦枠2 (${costs.promptSlotCr}CR)`,
+          false,
+          () => {
+            if (this.callbacks.onBuyPromptSlot(member.id)) {
+              this.callbacks.onNotify(`${member.name} 作戦枠2解放`);
+              this.render();
+            }
+          },
+          career.credits < costs.promptSlotCr,
+        ),
       );
-      promptCol.append(unlockBtn);
     }
 
-    this.bodyEl.append(topRow, hexRow, presetRow, shotRow, promptCol);
+    this.bodyEl.append(topRow, hexStage, shotRow, promptCol);
   }
 
   private renderLeagueTab(career: CareerState): void {
     const league = getLeagueDefinition(career.leagueIndex);
     const pendingIdle = this.callbacks.getPendingIdleCredits();
 
-    // 行1: ランク・進捗・放置回収
     const headRow = document.createElement('div');
     headRow.className = 'dock-row-between';
 
@@ -500,16 +481,16 @@ export class QuickTuneDock {
     statEl.className = 'dock-mono-meta';
     statEl.textContent =
       league.index >= LEAGUES.length - 1
-        ? `覇者 ${career.leagueWins}勝 | 連勝${career.currentWinStreak}`
-        : `昇格 ${career.leagueWins}/${PROGRESSION_CONFIG.leagueWinsToPromote} | 連勝${career.currentWinStreak}`;
+        ? `${career.leagueWins}勝 | 連${career.currentWinStreak}`
+        : `${career.leagueWins}/${PROGRESSION_CONFIG.leagueWinsToPromote}勝 | 連${career.currentWinStreak}`;
 
     const idleBtn = this.createBtn(
-      `放置 +${pendingIdle.credits}`,
+      `放置+${pendingIdle.credits}`,
       pendingIdle.credits > 0,
       () => {
         const claimed = this.callbacks.onClaimIdleCredits();
         if (claimed.credits > 0) {
-          this.callbacks.onNotify(`放置収益 +${claimed.credits} CR`);
+          this.callbacks.onNotify(`放置収益 +${claimed.credits}CR`);
         }
         this.render();
       },
@@ -518,14 +499,13 @@ export class QuickTuneDock {
 
     headRow.append(rankEl, statEl, idleBtn);
 
-    // 行2: 出撃・早送り・試算 4ボタン
     const actionGrid = document.createElement('div');
     actionGrid.className = 'dock-action-grid';
     actionGrid.append(
-      this.createBtn('AI観戦', true, () => {
+      this.createBtn('観戦出撃', true, () => {
         this.callbacks.onStartLeagueMatch('spectate');
       }),
-      this.createBtn('手動TPS', false, () => {
+      this.createBtn('手動出撃', false, () => {
         this.callbacks.onStartLeagueMatch('manual');
       }),
       this.createBtn('1戦早送', false, () => {
@@ -546,19 +526,18 @@ export class QuickTuneDock {
       const parts: string[] = [];
       if (this.lastQuickSummary) {
         const s = this.lastQuickSummary;
-        parts.push(`早送 ${s.wins}/${s.matches}勝 +${s.totalCreditsEarned}CR`);
+        parts.push(`早送 ${s.wins}/${s.matches} +${s.totalCreditsEarned}CR`);
       }
       if (this.lastBenchmark) {
         const b = this.lastBenchmark;
         parts.push(
-          `10戦勝率 ${Math.round(b.winRate * 100)}% (白${Math.round(b.avgWhiteRatio * 100)}/黒${Math.round(b.avgBlackRatio * 100)}%)`,
+          `10戦 ${Math.round(b.winRate * 100)}% (白${Math.round(b.avgWhiteRatio * 100)}/黒${Math.round(b.avgBlackRatio * 100)})`,
         );
       }
       strip.textContent = parts.join(' | ');
       this.bodyEl.append(strip);
     }
 
-    // D〜S 5段階コンパクト一覧
     const listWrap = document.createElement('div');
     listWrap.className = 'dock-league-list';
     for (const item of LEAGUES) {
@@ -585,7 +564,7 @@ export class QuickTuneDock {
 
       const rEnemy = document.createElement('span');
       rEnemy.className = 'dock-mono-meta';
-      rEnemy.textContent = `敵${enemySum}pt`;
+      rEnemy.textContent = `敵${enemySum}`;
 
       const rReward = document.createElement('span');
       rReward.className = 'dock-mono-meta';
@@ -610,13 +589,13 @@ export class QuickTuneDock {
         ? Math.round((career.arenaWins / career.arenaMatches) * 100)
         : 0;
 
-    // 行1: 的中戦績 + 救済 + カード引き直し
+    // 1行ヘッダ: #ID ステージ | 的中率 | (+60CR) 次カード
     const headRow = document.createElement('div');
     headRow.className = 'dock-row-between';
 
     const metaEl = document.createElement('span');
     metaEl.className = 'dock-mono-meta';
-    metaEl.textContent = `的中 ${career.arenaWins}/${career.arenaMatches} (${hitRate}%) | 連勝${career.arenaStreak}`;
+    metaEl.textContent = `#${card.cardId} ${STAGE_PRESETS[card.stageId].shortLabel} | ${career.arenaWins}/${career.arenaMatches}(${hitRate}%)`;
 
     const headBtns = document.createElement('div');
     headBtns.className = 'quick-dock-pill-group';
@@ -625,26 +604,21 @@ export class QuickTuneDock {
         this.createBtn(`+${PROGRESSION_CONFIG.bailoutCredits}CR`, true, () => {
           const added = this.callbacks.onClaimBailout();
           if (added > 0) {
-            this.callbacks.onNotify(`救済資金 +${added} CR`);
+            this.callbacks.onNotify(`補給 +${added}CR`);
           }
           this.render();
         }),
       );
     }
     headBtns.append(
-      this.createBtn('次カード', false, () => {
+      this.createBtn('次', false, () => {
         this.callbacks.onDrawArenaCard();
         this.render();
       }),
     );
     headRow.append(metaEl, headBtns);
 
-    // 行2: カード識別1行
-    const cardBar = document.createElement('div');
-    cardBar.className = 'dock-arena-title';
-    cardBar.textContent = `#${card.cardId} // ${STAGE_PRESETS[card.stageId].shortLabel} // ${card.whiteTeamName} vs ${card.blackTeamName}`;
-
-    // 行3: 白 vs 黒 ミニ六角形並列
+    // 白 vs 黒 並列六角形カード
     const vsGrid = document.createElement('div');
     vsGrid.className = 'arena-vs-grid';
 
@@ -686,7 +660,7 @@ export class QuickTuneDock {
       oddsSpan.textContent = `x${odds.toFixed(2)}`;
       top.append(titleSpan, oddsSpan);
 
-      const radar = new RadarChart({ size: 112, readonly: true });
+      const radar = new RadarChart({ size: 104, readonly: true });
       const p = profiles[0].params;
       const axes: RadarAxis[] = PARAM_KEYS.map((key) => ({
         key,
@@ -699,7 +673,7 @@ export class QuickTuneDock {
 
       const shotsEl = document.createElement('div');
       shotsEl.className = 'arena-shots-line';
-      shotsEl.textContent = `${SHORT_SHOT_LABELS[profiles[0].shotPattern]} / ${SHORT_SHOT_LABELS[profiles[1].shotPattern]}`;
+      shotsEl.textContent = `${SHORT_SHOT_LABELS[profiles[0].shotPattern]}/${SHORT_SHOT_LABELS[profiles[1].shotPattern]}`;
 
       box.append(top, radar.element, shotsEl);
       return box;
@@ -710,7 +684,6 @@ export class QuickTuneDock {
       buildTeamBox('black', '黒', card.blackProfiles, card.blackOdds),
     );
 
-    // 行4: 賭け金 + 観戦開始
     const safeBet = Math.min(career.credits, Math.max(10, this.arenaBetAmount));
     const chosenOdds =
       this.arenaBetSide === 'white' ? card.whiteOdds : card.blackOdds;
@@ -747,9 +720,7 @@ export class QuickTuneDock {
 
     const sideText = this.arenaBetSide === 'white' ? '白' : '黒';
     const startBtn = this.createBtn(
-      career.credits > 0
-        ? `${sideText}に賭けて観戦 (${safeBet}→${estPayout})`
-        : '資金不足',
+      career.credits > 0 ? `${sideText} ${safeBet}→${estPayout}` : '資金不足',
       true,
       () => {
         this.callbacks.onStartArenaBet(card, this.arenaBetSide, safeBet);
@@ -758,6 +729,6 @@ export class QuickTuneDock {
     );
 
     betBar.append(betChips, startBtn);
-    this.bodyEl.append(headRow, cardBar, vsGrid, betBar);
+    this.bodyEl.append(headRow, vsGrid, betBar);
   }
 }
