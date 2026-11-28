@@ -103,6 +103,7 @@ export interface ProjectileSnapshot {
 
 export type FxEventKind =
   | 'shot'
+  | 'empty_shot'
   | 'splash'
   | 'ko'
   | 'swim_ripple'
@@ -296,6 +297,7 @@ interface InternalUnit {
   burstAimX: number;
   burstAimZ: number;
   swimRippleTimer: number;
+  emptyFxTimer: number;
   timeSinceDamage: number;
   kills: number;
   deaths: number;
@@ -482,6 +484,7 @@ export class GameWorld {
         burstAimX: (this.arena.width - 1) * 0.5,
         burstAimZ: (this.arena.height - 1) * 0.5,
         swimRippleTimer: 0,
+        emptyFxTimer: 0,
         timeSinceDamage: 10,
         kills: 0,
         deaths: 0,
@@ -1288,6 +1291,7 @@ export class GameWorld {
         unit.swimming = false;
         unit.fireCooldown = 0;
         unit.burstRemaining = 0;
+        unit.emptyFxTimer = 0;
         unit.timeSinceDamage = 10;
         unit.x = unit.spawnPoint.x;
         unit.z = unit.spawnPoint.z;
@@ -1311,6 +1315,7 @@ export class GameWorld {
     unit.fireCooldown = Math.max(0, unit.fireCooldown - dt);
     unit.timeSinceDamage += dt;
     unit.swimRippleTimer = Math.max(0, unit.swimRippleTimer - dt);
+    unit.emptyFxTimer = Math.max(0, unit.emptyFxTimer - dt);
 
     const surfaceBefore = this.getUnitSurface(unit);
     unit.swimming = cmd.swim && surfaceBefore.onOwnInk;
@@ -1394,6 +1399,24 @@ export class GameWorld {
     ) {
       this.triggerShotPattern(unit, cmd.aimX, cmd.aimZ, inkCost);
       firedThisStep = true;
+    } else if (
+      cmd.fire &&
+      !unit.swimming &&
+      unit.isPlayerSlot &&
+      this.controlMode === 'manual' &&
+      unit.fireCooldown <= 0 &&
+      unit.burstRemaining === 0 &&
+      unit.ink < inkCost &&
+      unit.emptyFxTimer <= 0
+    ) {
+      unit.emptyFxTimer = 0.24;
+      this.pushFxEvent({
+        kind: 'empty_shot',
+        team: unit.team,
+        x: unit.x,
+        y: surfaceAfter.height * 0.45 + 0.55,
+        z: unit.z,
+      });
     }
 
     // インクおよび体力回復
@@ -2266,6 +2289,7 @@ export class GameWorld {
       unit.paintedTiles = saved.paintedTiles;
       unit.fireCooldown = 0;
       unit.burstRemaining = 0;
+      unit.emptyFxTimer = 0;
     }
 
     this.projectiles = [];

@@ -68,6 +68,11 @@
   - `maze`(20x20/90s) seed 42: `elapsed=7.7667s`（白 `26.8%` vs 黒 `15.2%`, winner=`white`, `maze_goal`, `reach=1`, `flatCut=0`）
   - `benchmark(10)`（D ルーキー）: `7勝/10戦（勝率 70%、平均白 51.2% vs 黒 40.0%）`
   - `quickMatch(2)`: `2勝2戦`、`+240 CR` / `+40 PT`
+- （2026-11-28 / 手動自動追従・空撃ち音・自動次戦・W-2造形差別化）
+  - `src/ui/inputController.ts` & `src/styles/main.css`: 左右移動に連動する TPS 自動背面追従カメラ旋回を実装し、モバイルの「左旋回」「右旋回」ボタンを廃止して `潜伏` / `発射` 2 ボタンへ集約。
+  - `src/core/world.ts` & `src/audio/soundEngine.ts`: インク不足での手動発射時に `'empty_shot'` イベントと乾いた空撃ち効果音を追加。
+  - `src/main.ts` & `src/ui/hud.ts`: 勝利後 3 秒カウントダウン自動次戦（手動キャンセル可）とフリー戦でのステージ自動循環切替を追加。
+  - `src/render/dioramaRenderer.ts`: 2 番手ユニット（W-2 / B-2）に四角錐のとんがり頭ジオメトリを追加し、W-1 との視認差別化を実施。
 - （2026-11-28 / 賭場復帰・箱庭テイストアイコン・起動ロゴ実装）
   - `src/core/world.ts`, `src/ui/hud.ts`, `src/main.ts`: 賭場試合決着時にロック（`activeMatchKind` / `activeBet` / `customRoster`）を解除し、リザルトに主ボタン「戻る」（賭場前のステージ・育成タブへ復帰）＋副ボタン「もう1回賭ける」を分離。
   - `public/` & `src/styles/main.css`: ゲーム画面と同じ白黒平行投影ジオラマ＆縦スリットキューブ調へアイコン 4 種を刷新し、通常起動時のスプラッシュロゴ画面（`.app-splash`・タップで即スキップ可）を追加。

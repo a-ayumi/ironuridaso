@@ -101,6 +101,7 @@ export class HudController {
   private readonly resultReplayBtn: HTMLButtonElement;
   private readonly resultMenuBtn: HTMLButtonElement;
   private lastResultMatchKind: MatchResult['matchKind'] = 'free';
+  private autoNextSeconds: number | null = null;
 
   constructor(
     container: HTMLElement,
@@ -684,9 +685,22 @@ export class HudController {
         : `${metrics.leagueName} | ${metrics.credits}CR`;
 
     this.resultReplayBtn.textContent =
-      result.matchKind === 'arena' ? '戻る' : 'もう1戦';
+      result.matchKind === 'arena'
+        ? '戻る'
+        : this.autoNextSeconds !== null
+          ? `もう1戦 (${this.autoNextSeconds})`
+          : 'もう1戦';
     this.resultMenuBtn.textContent =
       result.matchKind === 'arena' ? 'もう1回賭ける' : '育成・リーグ';
+  }
+
+  setAutoNextCountdown(seconds: number | null): void {
+    this.autoNextSeconds = seconds;
+    if (this.lastResultMatchKind === 'arena') {
+      return;
+    }
+    this.resultReplayBtn.textContent =
+      seconds !== null ? `もう1戦 (${seconds})` : 'もう1戦';
   }
 
   setHasSaved(hasSaved: boolean): void {

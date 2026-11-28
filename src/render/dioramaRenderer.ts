@@ -44,6 +44,8 @@ interface UnitVisual {
   readonly noseMesh: THREE.Mesh;
   readonly eyeLeftMesh: THREE.Mesh;
   readonly eyeRightMesh: THREE.Mesh;
+  readonly headConeMesh: THREE.Mesh | null;
+  readonly headBandMesh: THREE.Mesh | null;
   readonly inkTrackMesh: THREE.Mesh;
   readonly inkFillMesh: THREE.Mesh;
   readonly playerRingGroup: THREE.Group | null;
@@ -126,6 +128,8 @@ export class DioramaRenderer {
   private readonly unitTrimGeom: THREE.BoxGeometry;
   private readonly unitNoseGeom: THREE.BoxGeometry;
   private readonly unitEyeGeom: THREE.BoxGeometry;
+  private readonly unitPointyHeadGeom: THREE.ConeGeometry;
+  private readonly unitPointyBandGeom: THREE.BoxGeometry;
   private readonly unitInkTrackGeom: THREE.BoxGeometry;
   private readonly unitInkFillGeom: THREE.BoxGeometry;
   private readonly ringInnerGeom: THREE.RingGeometry;
@@ -385,6 +389,12 @@ export class DioramaRenderer {
     );
     this.unitEyeGeom = this.trackSharedGeometry(
       new THREE.BoxGeometry(0.08, 0.08, 0.06),
+    );
+    this.unitPointyHeadGeom = this.trackSharedGeometry(
+      new THREE.ConeGeometry(0.37, 0.42, 4),
+    );
+    this.unitPointyBandGeom = this.trackSharedGeometry(
+      new THREE.BoxGeometry(0.55, 0.05, 0.55),
     );
     this.unitInkTrackGeom = this.trackSharedGeometry(
       new THREE.BoxGeometry(0.18, 0.48, 0.07),
@@ -780,6 +790,22 @@ export class DioramaRenderer {
     eyeRightMesh.position.set(0.13, 0.5, 0.27);
     bodyGroup.add(eyeLeftMesh, eyeRightMesh);
 
+    // 2 番手ユニット（W-2 / B-2）はシャープな四角錐のとんがり頭で視覚差別化
+    let headConeMesh: THREE.Mesh | null = null;
+    let headBandMesh: THREE.Mesh | null = null;
+    if (unit.id.endsWith('2')) {
+      headBandMesh = new THREE.Mesh(this.unitPointyBandGeom, mats.trimSolid);
+      headBandMesh.position.set(0, 0.66, 0);
+      headBandMesh.receiveShadow = true;
+
+      headConeMesh = new THREE.Mesh(this.unitPointyHeadGeom, mats.bodySolid);
+      headConeMesh.position.set(0, 0.87, 0);
+      headConeMesh.rotation.y = Math.PI * 0.25;
+      headConeMesh.castShadow = true;
+      headConeMesh.receiveShadow = true;
+      bodyGroup.add(headBandMesh, headConeMesh);
+    }
+
     // 背面（-Z）のインク残量縦バー
     const inkTrackMesh = new THREE.Mesh(
       this.unitInkTrackGeom,
@@ -817,6 +843,8 @@ export class DioramaRenderer {
       noseMesh,
       eyeLeftMesh,
       eyeRightMesh,
+      headConeMesh,
+      headBandMesh,
       inkTrackMesh,
       inkFillMesh,
       playerRingGroup,
@@ -843,6 +871,13 @@ export class DioramaRenderer {
     visual.inkFillMesh.material = submerged
       ? mats.inkFillSwim
       : mats.inkFillSolid;
+    if (visual.headConeMesh) {
+      visual.headConeMesh.material = submerged ? mats.bodySwim : mats.bodySolid;
+      visual.headConeMesh.castShadow = !submerged;
+    }
+    if (visual.headBandMesh) {
+      visual.headBandMesh.material = submerged ? mats.trimSwim : mats.trimSolid;
+    }
 
     visual.bodyMesh.castShadow = !submerged;
     visual.noseMesh.castShadow = !submerged;

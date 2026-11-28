@@ -18,14 +18,14 @@ export interface InputControllerOptions {
 const TOUCH_PAD_MAX_RADIUS = 30;
 const AIM_DISTANCE = 4.5;
 const KEY_TURN_SPEED_RAD_PER_SEC = 2.4;
-const TOUCH_TURN_SPEED_RAD_PER_SEC = 2.2;
+const AUTO_FOLLOW_TURN_RAD_PER_SEC = 2.6;
 const POINTER_LOCK_SENSITIVITY = 0.0032;
 const DRAG_TURN_SENSITIVITY = 0.0065;
 const MOUSE_HOVER_TURN_SENSITIVITY = 0.0022;
 
 /**
- * 3D 背後 TPS カメラ基準の PC（WASD/矢印＋Pointer Lock / Q・E・右ドラッグ旋回＋発射/潜伏）
- * およびモバイル（左移動パッド＋右に左旋回/右旋回/発射/潜伏ボタン）入力を統合するコントローラ。
+ * 3D 背後 TPS カメラ基準の PC（WASD/矢印＋自動背面追従 / Q・E・右ドラッグ・Pointer Lock旋回）
+ * およびモバイル（左移動パッド＋自動背面旋回＋右側に潜伏/発射 2 ボタン）入力を統合するコントローラ。
  */
 export class InputController {
   private readonly canvas: HTMLElement;
@@ -44,16 +44,12 @@ export class InputController {
   private touchMoveScreenX = 0;
   private touchMoveScreenY = 0;
   private touchPadPointerId: number | null = null;
-  private touchTurnLeft = false;
-  private touchTurnRight = false;
   private touchFire = false;
   private touchSwim = false;
 
   private readonly touchRoot: HTMLElement;
   private readonly touchPad: HTMLElement;
   private readonly touchKnob: HTMLElement;
-  private readonly turnLeftBtn: HTMLButtonElement;
-  private readonly turnRightBtn: HTMLButtonElement;
   private readonly fireBtn: HTMLButtonElement;
   private readonly swimBtn: HTMLButtonElement;
 
@@ -68,10 +64,6 @@ export class InputController {
   private readonly handlePadPointerDown: (e: PointerEvent) => void;
   private readonly handlePadPointerMove: (e: PointerEvent) => void;
   private readonly handlePadPointerUp: (e: PointerEvent) => void;
-  private readonly handleTurnLeftDown: (e: PointerEvent) => void;
-  private readonly handleTurnLeftUp: (e: PointerEvent) => void;
-  private readonly handleTurnRightDown: (e: PointerEvent) => void;
-  private readonly handleTurnRightUp: (e: PointerEvent) => void;
   private readonly handleFireDown: (e: PointerEvent) => void;
   private readonly handleFireUp: (e: PointerEvent) => void;
   private readonly handleSwimDown: (e: PointerEvent) => void;
@@ -103,16 +95,6 @@ export class InputController {
     const actionsGrid = document.createElement('div');
     actionsGrid.className = 'touch-actions-grid';
 
-    this.turnLeftBtn = document.createElement('button');
-    this.turnLeftBtn.type = 'button';
-    this.turnLeftBtn.className = 'touch-turn-btn';
-    this.turnLeftBtn.textContent = '左旋回';
-
-    this.turnRightBtn = document.createElement('button');
-    this.turnRightBtn.type = 'button';
-    this.turnRightBtn.className = 'touch-turn-btn';
-    this.turnRightBtn.textContent = '右旋回';
-
     this.swimBtn = document.createElement('button');
     this.swimBtn.type = 'button';
     this.swimBtn.className = 'touch-action-btn';
@@ -123,12 +105,7 @@ export class InputController {
     this.fireBtn.className = 'touch-action-btn touch-action-btn-primary';
     this.fireBtn.textContent = '発射';
 
-    actionsGrid.append(
-      this.turnLeftBtn,
-      this.turnRightBtn,
-      this.swimBtn,
-      this.fireBtn,
-    );
+    actionsGrid.append(this.swimBtn, this.fireBtn);
     this.touchRoot.append(this.touchPad, actionsGrid);
     options.touchContainer.appendChild(this.touchRoot);
 
@@ -244,32 +221,6 @@ export class InputController {
       this.touchKnob.style.transform = 'translate(0px, 0px)';
     };
 
-    this.handleTurnLeftDown = (e: PointerEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.touchTurnLeft = true;
-      this.turnLeftBtn.classList.add('touch-action-btn-pressed');
-    };
-
-    this.handleTurnLeftUp = (e: PointerEvent) => {
-      e.preventDefault();
-      this.touchTurnLeft = false;
-      this.turnLeftBtn.classList.remove('touch-action-btn-pressed');
-    };
-
-    this.handleTurnRightDown = (e: PointerEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.touchTurnRight = true;
-      this.turnRightBtn.classList.add('touch-action-btn-pressed');
-    };
-
-    this.handleTurnRightUp = (e: PointerEvent) => {
-      e.preventDefault();
-      this.touchTurnRight = false;
-      this.turnRightBtn.classList.remove('touch-action-btn-pressed');
-    };
-
     this.handleFireDown = (e: PointerEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -314,16 +265,6 @@ export class InputController {
     this.touchPad.addEventListener('pointermove', this.handlePadPointerMove);
     this.touchPad.addEventListener('pointerup', this.handlePadPointerUp);
     this.touchPad.addEventListener('pointercancel', this.handlePadPointerUp);
-
-    this.turnLeftBtn.addEventListener('pointerdown', this.handleTurnLeftDown);
-    this.turnLeftBtn.addEventListener('pointerup', this.handleTurnLeftUp);
-    this.turnLeftBtn.addEventListener('pointercancel', this.handleTurnLeftUp);
-    this.turnLeftBtn.addEventListener('pointerleave', this.handleTurnLeftUp);
-
-    this.turnRightBtn.addEventListener('pointerdown', this.handleTurnRightDown);
-    this.turnRightBtn.addEventListener('pointerup', this.handleTurnRightUp);
-    this.turnRightBtn.addEventListener('pointercancel', this.handleTurnRightUp);
-    this.turnRightBtn.addEventListener('pointerleave', this.handleTurnRightUp);
 
     this.fireBtn.addEventListener('pointerdown', this.handleFireDown);
     this.fireBtn.addEventListener('pointerup', this.handleFireUp);
@@ -403,13 +344,9 @@ export class InputController {
     this.touchPadPointerId = null;
     this.touchMoveScreenX = 0;
     this.touchMoveScreenY = 0;
-    this.touchTurnLeft = false;
-    this.touchTurnRight = false;
     this.touchFire = false;
     this.touchSwim = false;
     this.touchKnob.style.transform = 'translate(0px, 0px)';
-    this.turnLeftBtn.classList.remove('touch-action-btn-pressed');
-    this.turnRightBtn.classList.remove('touch-action-btn-pressed');
     this.fireBtn.classList.remove('touch-action-btn-pressed');
     this.swimBtn.classList.remove('touch-action-btn-pressed');
   }
@@ -426,34 +363,7 @@ export class InputController {
     }
   }
 
-  /**
-   * Q/E キーやモバイル旋回ボタンによる連続旋回を毎フレーム反映する。
-   */
-  stepYaw(dt: number): void {
-    if (dt <= 0 || !this.isManualPlaying()) {
-      return;
-    }
-    let keyTurn = 0;
-    if (this.pressedKeys.has('KeyQ')) keyTurn += 1;
-    if (this.pressedKeys.has('KeyE')) keyTurn -= 1;
-    if (keyTurn !== 0) {
-      this.addTpsYaw(keyTurn * KEY_TURN_SPEED_RAD_PER_SEC * dt);
-    }
-
-    let touchTurn = 0;
-    if (this.touchTurnLeft) touchTurn += 1;
-    if (this.touchTurnRight) touchTurn -= 1;
-    if (touchTurn !== 0) {
-      this.addTpsYaw(touchTurn * TOUCH_TURN_SPEED_RAD_PER_SEC * dt);
-    }
-  }
-
-  /**
-   * 現在の TPS カメラ向き（tpsYaw）基準で移動・照準・発射・潜伏の UnitCommand を生成する。
-   * Three.js Y-up 右手系で yaw=0 の正面=(0, +1) に合わせ、
-   * forward = (sin(yaw), cos(yaw)), right = (-cos(yaw), sin(yaw)) として変換する。
-   */
-  getCommand(playerX: number, playerZ: number): UnitCommand {
+  private getLocalAxes(): { localRight: number; localForward: number } {
     let localRight = 0;
     let localForward = 0;
 
@@ -477,6 +387,40 @@ export class InputController {
       localRight = this.touchMoveScreenX;
       localForward = this.touchMoveScreenY;
     }
+
+    return { localRight, localForward };
+  }
+
+  /**
+   * 移動の左右方向に合わせて自機背中側へ自動でカメラを追従旋回させる（Q/E 手動旋回も併用可）。
+   */
+  stepYaw(dt: number): void {
+    if (dt <= 0 || !this.isManualPlaying()) {
+      return;
+    }
+    let keyTurn = 0;
+    if (this.pressedKeys.has('KeyQ')) keyTurn += 1;
+    if (this.pressedKeys.has('KeyE')) keyTurn -= 1;
+    if (keyTurn !== 0) {
+      this.addTpsYaw(keyTurn * KEY_TURN_SPEED_RAD_PER_SEC * dt);
+      return;
+    }
+
+    if (!this.pointerLocked && !this.rightDragging) {
+      const { localRight } = this.getLocalAxes();
+      if (Math.abs(localRight) > 0.12) {
+        this.addTpsYaw(-localRight * AUTO_FOLLOW_TURN_RAD_PER_SEC * dt);
+      }
+    }
+  }
+
+  /**
+   * 現在の TPS カメラ向き（tpsYaw）基準で移動・照準・発射・潜伏の UnitCommand を生成する。
+   * Three.js Y-up 右手系で yaw=0 の正面=(0, +1) に合わせ、
+   * forward = (sin(yaw), cos(yaw)), right = (-cos(yaw), sin(yaw)) として変換する。
+   */
+  getCommand(playerX: number, playerZ: number): UnitCommand {
+    const { localRight, localForward } = this.getLocalAxes();
 
     const yaw = this.getTpsYaw();
     const fwdX = Math.sin(yaw);
@@ -534,31 +478,6 @@ export class InputController {
     this.touchPad.removeEventListener('pointermove', this.handlePadPointerMove);
     this.touchPad.removeEventListener('pointerup', this.handlePadPointerUp);
     this.touchPad.removeEventListener('pointercancel', this.handlePadPointerUp);
-
-    this.turnLeftBtn.removeEventListener(
-      'pointerdown',
-      this.handleTurnLeftDown,
-    );
-    this.turnLeftBtn.removeEventListener('pointerup', this.handleTurnLeftUp);
-    this.turnLeftBtn.removeEventListener(
-      'pointercancel',
-      this.handleTurnLeftUp,
-    );
-    this.turnLeftBtn.removeEventListener('pointerleave', this.handleTurnLeftUp);
-
-    this.turnRightBtn.removeEventListener(
-      'pointerdown',
-      this.handleTurnRightDown,
-    );
-    this.turnRightBtn.removeEventListener('pointerup', this.handleTurnRightUp);
-    this.turnRightBtn.removeEventListener(
-      'pointercancel',
-      this.handleTurnRightUp,
-    );
-    this.turnRightBtn.removeEventListener(
-      'pointerleave',
-      this.handleTurnRightUp,
-    );
 
     this.fireBtn.removeEventListener('pointerdown', this.handleFireDown);
     this.fireBtn.removeEventListener('pointerup', this.handleFireUp);

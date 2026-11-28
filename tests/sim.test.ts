@@ -730,6 +730,43 @@ describe('SoundEngine 非ブラウザ安全動作とリーグ連戦整合性', (
     sound.setEnabled(false);
     expect(sound.isEnabled()).toBe(false);
     expect(() => sound.playUiConfirm()).not.toThrow();
+    expect(() =>
+      sound.playEvents([
+        {
+          id: 2,
+          kind: 'empty_shot',
+          team: 'white',
+          x: 1,
+          y: 0.5,
+          z: 1,
+          timeSec: 0,
+        },
+      ]),
+    ).not.toThrow();
+  });
+
+  it('手動モードでインク不足時に発射入力すると empty_shot のみ一定間隔で発行される', () => {
+    const world = new GameWorld(42, 'low', 'small');
+    world.setControlMode('manual');
+    world.start();
+    const emptySave = world.toSaveData(1000);
+    if (emptySave.units[0]) {
+      emptySave.units[0].ink = 0;
+    }
+    expect(world.loadSaveData(emptySave).ok).toBe(true);
+
+    world.setPlayerInput({
+      moveX: 0,
+      moveZ: 0,
+      aimX: 8,
+      aimZ: 8,
+      fire: true,
+      swim: false,
+    });
+    world.update(1 / 30);
+    const fx = world.getRecentFxEvents(0);
+    const playerEmpty = fx.filter((e) => e.kind === 'empty_shot');
+    expect(playerEmpty.length).toBe(1);
   });
 
   it('リーグ戦決着後に startLeagueMatch で連戦しても league 区分と勝利数・CR が積み上がる', () => {

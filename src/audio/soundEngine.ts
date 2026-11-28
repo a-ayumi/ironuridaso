@@ -14,6 +14,7 @@ const MAX_ACTIVE_VOICES = 14;
 
 const COOLDOWN_MS: Record<FxEvent['kind'], number> = {
   shot: 45,
+  empty_shot: 220,
   splash: 90,
   swim_ripple: 260,
   ko: 110,
@@ -260,6 +261,9 @@ export class SoundEngine {
         case 'shot':
           this.playShot(ctx, dest, ev.pattern ?? 'standard');
           break;
+        case 'empty_shot':
+          this.playEmptyShot(ctx, dest);
+          break;
         case 'splash':
           this.playSplash(ctx, dest);
           break;
@@ -417,6 +421,25 @@ export class SoundEngine {
         });
         break;
     }
+  }
+
+  private playEmptyShot(ctx: AudioContext, dest: GainNode): void {
+    this.playNoise(ctx, dest, 0.04, 0.28, 2400);
+    this.playTone(ctx, dest, {
+      type: 'square',
+      startFreq: 180,
+      endFreq: 125,
+      duration: 0.032,
+      gain: 0.24,
+    });
+    this.playTone(ctx, dest, {
+      type: 'square',
+      startFreq: 150,
+      endFreq: 110,
+      duration: 0.03,
+      gain: 0.16,
+      delay: 0.045,
+    });
   }
 
   private playSplash(ctx: AudioContext, dest: GainNode): void {

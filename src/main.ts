@@ -69,6 +69,11 @@ function nextSimSpeed(current: SimSpeed): SimSpeed {
   return 1;
 }
 
+function nextStageId(current: StageId): StageId {
+  const idx = STAGE_IDS.indexOf(current);
+  return STAGE_IDS[(idx + 1) % STAGE_IDS.length] ?? 'large';
+}
+
 function mountBootSplash(container: HTMLElement): void {
   const splash = document.createElement('div');
   splash.className = 'app-splash';
@@ -175,6 +180,34 @@ function bootstrap(): void {
   let quickDockUserOverride: boolean | null = null;
   let currentArenaCard: ArenaCard | null = null;
   let preArenaStageId: StageId | null = null;
+  let autoNextTimer: number | null = null;
+  let autoNextRemain = 0;
+
+  const cancelAutoNext = (): void => {
+    if (autoNextTimer !== null) {
+      window.clearInterval(autoNextTimer);
+      autoNextTimer = null;
+    }
+    autoNextRemain = 0;
+    hud.setAutoNextCountdown(null);
+  };
+
+  const scheduleAutoNext = (): void => {
+    cancelAutoNext();
+    autoNextRemain = 3;
+    hud.setAutoNextCountdown(autoNextRemain);
+    autoNextTimer = window.setInterval(() => {
+      autoNextRemain -= 1;
+      if (autoNextRemain <= 0) {
+        cancelAutoNext();
+        if (world.sceneGraph.getState() === 'gameover') {
+          startRematch();
+        }
+        return;
+      }
+      hud.setAutoNextCountdown(autoNextRemain);
+    }, 1000);
+  };
 
   const resolveDockOpen = (mode: ControlMode, matchKind: string): boolean => {
     if (matchKind === 'arena') return false;
@@ -225,6 +258,7 @@ function bootstrap(): void {
   };
 
   const loadFromStorage = (): { ok: true } | { ok: false; error: string } => {
+    cancelAutoNext();
     const raw = readRawSave();
     if (raw === null) {
       hud.showToast('セーブデータなし');
@@ -280,6 +314,7 @@ function bootstrap(): void {
   };
 
   const applyStage = (stageId: StageId, autoStart: boolean): void => {
+    cancelAutoNext();
     world.setStage(stageId);
     lastAudioFxId = 0;
     if (autoStart) {
@@ -289,6 +324,7 @@ function bootstrap(): void {
   };
 
   const startRematch = (): void => {
+    cancelAutoNext();
     soundEngine.unlock();
     currentSeed = (currentSeed + 1) >>> 0;
     const prev = world.getMetrics();
@@ -300,15 +336,17 @@ function bootstrap(): void {
       hud.showToast(`${world.getMetrics().leagueName} 次戦`);
       return;
     }
+    const nextStage = nextStageId(world.getStageId());
     world.setCustomRoster(null);
-    world.resetMatch(currentSeed, world.getStageId());
+    world.resetMatch(currentSeed, nextStage);
     world.start();
     syncVisuals();
     soundEngine.playUiConfirm();
-    hud.showToast(`再戦 (${STAGE_PRESETS[world.getStageId()].shortLabel})`);
+    hud.showToast(`次戦 (${STAGE_PRESETS[nextStage].shortLabel})`);
   };
 
   const openManager = (tab?: DockTab): void => {
+    cancelAutoNext();
     input.exitPointerLock();
     const scene = world.sceneGraph.getState();
     if (scene === 'title') {
@@ -369,6 +407,7 @@ function bootstrap(): void {
     appEl,
     {
       onStartManual: () => {
+        cancelAutoNext();
         soundEngine.unlock();
         world.setControlMode('manual');
         quickDockUserOverride = null;
@@ -377,6 +416,7 @@ function bootstrap(): void {
         soundEngine.playUiConfirm();
       },
       onStartSpectate: () => {
+        cancelAutoNext();
         soundEngine.unlock();
         world.setControlMode('spectate');
         quickDockUserOverride = null;
@@ -397,6 +437,7 @@ function bootstrap(): void {
         startRematch();
       },
       onExitArena: () => {
+        cancelAutoNext();
         soundEngine.unlock();
         const returnStage = preArenaStageId ?? world.getStageId();
         preArenaStageId = null;
@@ -470,6 +511,7 @@ function bootstrap(): void {
       return added;
     },
     onStartLeagueMatch: (mode) => {
+      cancelAutoNext();
       soundEngine.unlock();
       currentSeed = (currentSeed + 17) >>> 0;
       world.startLeagueMatch(mode, currentSeed);
@@ -487,6 +529,7 @@ function bootstrap(): void {
       return currentArenaCard;
     },
     onStartArenaBet: (card, side, betCredits) => {
+      cancelAutoNext();
       soundEngine.unlock();
       const stageBeforeArena = world.getStageId();
       const ok = world.startArenaBetMatch(card, side, betCredits);
@@ -841,6 +884,15 @@ function bootstrap(): void {
     syncDockAndInsets(metrics);
     renderer.sync(world);
     hud.update(metrics, world.getCommentary(), computeGoalRelAngleRad(metrics));
+    if (
+      beforeMetrics.sceneState === 'playing' &&
+      metrics.sceneState === 'gameover' &&
+      !opts.autostart &&
+      metrics.matchResult?.winner === 'white' &&
+      metrics.matchResult.matchKind !== 'arena'
+    ) {
+      scheduleAutoNext();
+    }
     if (renderEnabled) {
       renderer.render();
     }
