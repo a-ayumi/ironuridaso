@@ -407,6 +407,24 @@ body {
   background: var(--color-surface-active);
 }
 
+.hud-button-hidden {
+  display: none;
+}
+
+.hud-button-reward {
+  border-color: var(--color-border-strong);
+  background: var(--color-pill-strong);
+}
+
+.hud-lang-toggle {
+  position: absolute;
+  top: var(--space-sm);
+  right: var(--space-sm);
+  padding: 3px 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
 /* 賭けチケット（観戦中に下部バー上側へ表示） */
 .hud-bet-ticket {
   align-self: flex-start;
@@ -644,6 +662,7 @@ body {
 }
 
 .hud-card {
+  position: relative;
   width: 100%;
   max-width: 400px;
   background: var(--color-surface);
@@ -1515,4 +1534,73 @@ body {
   to {
     transform: scaleX(1);
   }
+}
+
+/* モック広告オーバーレイ（?mockads=1 時のみ使用） */
+.mock-ad-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-lg);
+  background: var(--color-backdrop);
+}
+
+.mock-ad-card {
+  width: min(360px, 100%);
+  padding: var(--space-lg);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  text-align: center;
+}
+
+.mock-ad-title {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--color-text);
+}
+
+.mock-ad-meta {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.mock-ad-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-sm);
+}
+
+.mock-ad-btn {
+  appearance: none;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-elevated);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+
+.mock-ad-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mock-ad-btn-primary {
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+  border-color: var(--color-border-strong);
 }

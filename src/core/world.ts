@@ -388,6 +388,7 @@ export class GameWorld {
   private arenaCardNonce = 0;
   private activeMatchKind: MatchKind = 'free';
   private activeBet: ActiveBetInfo | null = null;
+  private matchRewardDoubled = false;
 
   private playerInput: UnitCommand = {
     moveX: 0,
@@ -502,6 +503,7 @@ export class GameWorld {
     this.stepCount = 0;
     this.substepAccumulator = 0;
     this.matchResult = null;
+    this.matchRewardDoubled = false;
     this.mazeWinnerName = null;
     this.currentLeader = null;
     this.lastLeadEventSec = -10;
@@ -635,6 +637,33 @@ export class GameWorld {
     }
     this.career.credits += PROGRESSION_CONFIG.bailoutCredits;
     return PROGRESSION_CONFIG.bailoutCredits;
+  }
+
+  isMatchRewardDoubled(): boolean {
+    return this.matchRewardDoubled;
+  }
+
+  canDoubleMatchReward(): boolean {
+    return (
+      this.sceneGraph.getState() === 'gameover' &&
+      this.matchResult !== null &&
+      this.matchResult.matchKind !== 'arena' &&
+      this.matchResult.rewardCredits > 0 &&
+      !this.matchRewardDoubled
+    );
+  }
+
+  /**
+   * リワード広告視聴後に試合報酬 CR を同試合内で 1 回限り 2 倍化する（追加分を付与）。
+   */
+  claimMatchRewardDouble(): number {
+    if (!this.canDoubleMatchReward() || !this.matchResult) {
+      return 0;
+    }
+    this.matchRewardDoubled = true;
+    const bonus = this.matchResult.rewardCredits;
+    this.career.credits += bonus;
+    return bonus;
   }
 
   getPendingIdleCredits(nowMs: number = Date.now()): {

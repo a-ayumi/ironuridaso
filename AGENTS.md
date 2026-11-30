@@ -31,6 +31,7 @@ HTML 上で動作する Three.js + TypeScript + Vite 製ゲームプロジェク
 - `npm run build:verify` — 検証用ビルド（`.tmp/verify-dist` 出力）
 - `npm run verify:fast` — 高速5ゲート（verify:security + typecheck + lint + graph:check + test）
 - `npm run verify:all` — 全ゲート（高速ゲート + graph:build + build + Playwright検証群）
+- `npm run release:standalone` / `release:itch` / `release:crazygames` / `release:poki` / `release:all` — 各配布ターゲット別ビルド＆提出用 ZIP 生成・検査（`dist-release/` 出力）
 
 ## 構成地図と依存ルール
 
@@ -40,10 +41,13 @@ HTML 上で動作する Three.js + TypeScript + Vite 製ゲームプロジェク
 - `src/render/` — Three.js 描画層（`src/ui/` へ依存禁止）。`dioramaRenderer.ts`（デュアルカメラ：手動参戦 3D 背後 TPS `PerspectiveCamera` ＋ 照準リング / AI 観戦全体俯瞰 `OrthographicCamera`＋スマホ縦分割/PC右パネル用 `setOverviewInsets`、全 5 ステージ動的切替、4体キューブユニット・5種弾形状・3D飛沫/潜伏波紋/KO/ゴールビーコン・品質 High/Low 切替）
 - `src/ui/` — HUD・入力・統合コマンドパネル層（`src/render/` へ依存禁止）。`hud.ts`（DOM API のみ、ミニマル 1 行ティッカー＆設定ポップオーバー・賭けチケット即決着・TPS クロスヘア/被弾ビネット/迷路コンパス）、`quickTuneDock.ts`（モーダル廃止・メインページ統合の `育成 / リーグ / AI賭場` 3タブパネル：スマホ下部シート＆PC右ドック・六角形ドラッグ＆`+/-`・5種弾・IF-THENセレクト・並列オッズ賭場カード）、`radarChart.ts`（ドラッグ操作＆読取専用対応の多角形レーダーチャート）、`inputController.ts`（TPS 基準操作・モバイルタッチ操作）
 - `src/styles/` — `tokens.css`（CSS変数定義）と `main.css`（プレーンカラー直書き禁止・`var(--...)` のみ）
+- `src/i18n/` — 外部ライブラリ不要の軽量日英辞書・ブラウザ言語判定・実況翻訳（`ja` / `en`）
+- `src/platform/` — 多ゲーム流用可能なポータル SDK 抽象化層（`standalone` / `itch` / `crazygames` / `poki`・`gameplayStart/Stop` 交互保証・広告一時停止・`?mockads=1` モックオーバーレイ。他 `src` 層へ依存しない独立層）
 - `src/debug/debugBridge.ts` — `window.__game` デバッグ入口の公開
 - `src/main.ts` — クエリ解釈・FPS上限/アイドル省電力ループ・セーブ接続・初期化
-- `tests/` — Vitest テスト（早送り vs 通常歩幅の一致検証を含む）
+- `tests/` — Vitest テスト（早送り vs 通常歩幅の一致検証、プラットフォーム SDK・ZIP 検証を含む）
 - `tools/harness/` — Graph解析（`build-graph.cjs`, `graph-impact.cjs`）と Windows対応 Playwright 検証スクリプト（`console-errors.cjs`, `smoke.cjs`, `run-save-reload.cjs`, `capture.cjs`）
+- `tools/release/` — マルチターゲットビルド＆提出用 POSIX-ZIP 生成・容量/相対パス/SDK 注入自動検査（`pack-platform.cjs`, `check-bundle.cjs`, `zip-writer.cjs`）
 
 ## 開発・検証ルール
 
@@ -80,6 +84,8 @@ HTML 上で動作する Three.js + TypeScript + Vite 製ゲームプロジェク
 - `.benchmark(matches?)` / `.quickMatch(count?)` — オフライン複数試合勝率テストおよび早送りリーグ試合（報酬・昇格反映）の実行
 - `.save()` / `.loadSaved()` — localStorage（`ironuridaso_save_v1`）への保存と Zod v7 検証付き復元
 - `.exportGraphs()` — Scene / Actor AI の Mermaid 状態遷移図テキスト出力
+- `.platformStatus()` / `.testAd(kind)` — 現在の配信ターゲット・ライフサイクル状態取得およびローカルモック広告テスト（`?mockads=1` 時）
+- `.getLocale()` / `.setLocale(locale)` — 現在の表示言語取得および即時日英切替（`'ja' | 'en'`）
 
 ## しくみ（機能を追加・変更したら1〜3行追記する）
 
@@ -87,3 +93,5 @@ HTML 上で動作する Three.js + TypeScript + Vite 製ゲームプロジェク
 - **六角形パラメータ一本化・初期へぼ AI・AI 賭場（縛り廃止）**: `progression.ts`・`battleAi.ts`・`world.ts` で育成/知性を六角形 6 軸（`paint` / `aim` / `mobility` / `ink` / `tactics` / `teamwork`・各 0〜10）＋ `CR` 経済へ完全一本化。初期状態（各 0〜1）の明確なへぼ挙動から投資で賢くなり、未知 AI 同士の 6 試合サンプルオッズ（1.15〜4.4x）を観戦する `AI賭場`・即決着・破産救済（30CR 未満で +60CR）にやりこみ・賭け要素を集約している。
 - **スマホ優先メインページ統合＆ミニマル白黒 UI・カメラオフセット**: 全画面モーダルと長文説明を撤廃し、`quickTuneDock.ts` がモバイル下部ボトムシート（約 47dvh 折りたたみ可）／PC 右ドックへ `育成 / リーグ / AI賭場` 3 タブを集約。`dioramaRenderer.ts` の `setOverviewInsets` により下部シートまたは右ドック展開時も 3D アリーナが上部/左側の空き領域中央へ自動フィットする。
 - **セーブ検証**: `saveSchema.ts`（version 7, キー `ironuridaso_save_v1`）が Zod `superRefine` で `stageId` 別盤面塗り配列長・ユニット座標上限に加え、`shotPattern`・`soundEnabled`・各メンバーの `pointsCap` 超過や `totalWins > totalMatches`・`arenaWins > arenaMatches` を厳格検査し、改ざん・旧版・破損データ読込時は安全に破棄・フォールバックする。
+- **多プラットフォーム収益化・出荷基盤**: `src/platform/` が `standalone` / `itch` / `crazygames` / `poki` を共通インターフェースで抽象化し、`gameplayStart/Stop` 交互保証・広告中ループ停止＆ `SoundEngine.setSuspendedByPlatform` 無音化・アドブロック耐性を提供する。`vite.config.ts` がポータル向けビルド時のみ公式 SDK タグを注入し、`tools/release/` が 20 MB 以下・相対パス・POSIX ZIP を自動検査する。
+- **日英 i18n ＆ポータル限定広告導線**: `src/i18n/` が `SaveSchema v7` を変えずに `ironuridaso_lang_v1` で日英切替を提供し、ポータル版（`supportsRewardedAd` / `supportsMidgameAd` 有効時）のみリザルト CR 2 倍リワード（`claimMatchRewardDouble` で 1 試合 1 回制限）・CR 不足補給リワード・次戦ミッドゲーム広告を表示・接続する。

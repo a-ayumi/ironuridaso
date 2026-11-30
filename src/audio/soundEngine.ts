@@ -33,9 +33,14 @@ export class SoundEngine {
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private enabled = true;
+  private suspendedByPlatform = false;
   private unlockedOnce = false;
   private activeVoices = 0;
   private readonly lastPlayedAt = new Map<string, number>();
+
+  private isEffectivelyEnabled(): boolean {
+    return this.enabled && !this.suspendedByPlatform;
+  }
 
   private setPlaybackAudioSession(): void {
     if (typeof navigator === 'undefined') {
@@ -55,12 +60,46 @@ export class SoundEngine {
     return this.enabled;
   }
 
+  isSuspendedByPlatform(): boolean {
+    return this.suspendedByPlatform;
+  }
+
+  setSuspendedByPlatform(suspended: boolean): void {
+    this.suspendedByPlatform = suspended;
+    if (this.masterGain && this.ctx) {
+      try {
+        this.masterGain.gain.setTargetAtTime(
+          this.isEffectivelyEnabled() ? MASTER_GAIN_LEVEL : 0,
+          this.ctx.currentTime,
+          0.01,
+        );
+      } catch {
+        // AudioContext 操作失敗時は無音フォールバック
+      }
+    }
+    if (this.ctx) {
+      try {
+        if (suspended && this.ctx.state === 'running') {
+          void this.ctx.suspend().catch(() => {});
+        } else if (
+          !suspended &&
+          this.enabled &&
+          this.ctx.state === 'suspended'
+        ) {
+          void this.ctx.resume().catch(() => {});
+        }
+      } catch {
+        // 状態切替非対応環境は無視
+      }
+    }
+  }
+
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (this.masterGain && this.ctx) {
       try {
         this.masterGain.gain.setTargetAtTime(
-          enabled ? MASTER_GAIN_LEVEL : 0,
+          this.isEffectivelyEnabled() ? MASTER_GAIN_LEVEL : 0,
           this.ctx.currentTime,
           0.015,
         );
@@ -71,7 +110,7 @@ export class SoundEngine {
   }
 
   unlock(): void {
-    if (!this.enabled) {
+    if (!this.isEffectivelyEnabled()) {
       return;
     }
     this.setPlaybackAudioSession();
@@ -106,7 +145,7 @@ export class SoundEngine {
   }
 
   playUiConfirm(): void {
-    if (!this.enabled) {
+    if (!this.isEffectivelyEnabled()) {
       return;
     }
     this.unlock();
@@ -136,7 +175,7 @@ export class SoundEngine {
   }
 
   playStepTick(up: boolean): void {
-    if (!this.enabled) {
+    if (!this.isEffectivelyEnabled()) {
       return;
     }
     this.unlock();
@@ -158,7 +197,7 @@ export class SoundEngine {
   }
 
   playUpgradeChime(): void {
-    if (!this.enabled) {
+    if (!this.isEffectivelyEnabled()) {
       return;
     }
     this.unlock();
@@ -174,7 +213,7 @@ export class SoundEngine {
   }
 
   playEvents(events: readonly FxEvent[]): void {
-    if (!this.enabled || events.length === 0) {
+    if (!this.isEffectivelyEnabled() || events.length === 0) {
       return;
     }
     const ctx = this.ctx;
@@ -216,7 +255,7 @@ export class SoundEngine {
       }
       const ctx = new Ctor();
       const master = ctx.createGain();
-      master.gain.value = this.enabled ? MASTER_GAIN_LEVEL : 0;
+      master.gain.value = this.isEffectivelyEnabled() ? MASTER_GAIN_LEVEL : 0;
       if (typeof ctx.createDynamicsCompressor === 'function') {
         const comp = ctx.createDynamicsCompressor();
         comp.threshold.value = -12;

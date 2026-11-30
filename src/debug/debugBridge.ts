@@ -14,6 +14,8 @@ import type {
   QuickMatchSummary,
   WorldMetrics,
 } from '../core/world';
+import type { Locale } from '../i18n';
+import type { AdKind, PlatformStatus } from '../platform';
 import type { DioramaRenderer } from '../render/dioramaRenderer';
 import type { DockTab } from '../ui/quickTuneDock';
 
@@ -45,6 +47,10 @@ export interface GameDebugBridge {
   save: () => boolean;
   loadSaved: () => { ok: true } | { ok: false; error: string };
   exportGraphs: () => { scene: string; actorAi: string };
+  platformStatus: () => PlatformStatus;
+  testAd: (kind: AdKind) => Promise<boolean>;
+  getLocale: () => Locale;
+  setLocale: (locale: Locale) => void;
 }
 
 declare global {
@@ -78,6 +84,10 @@ export interface DebugBridgeDeps {
   onQuickMatch: (count?: number) => QuickMatchSummary;
   onSave: () => boolean;
   onLoadSaved: () => { ok: true } | { ok: false; error: string };
+  onGetPlatformStatus: () => PlatformStatus;
+  onTestAd: (kind: AdKind) => Promise<boolean>;
+  onGetLocale: () => Locale;
+  onSetLocale: (locale: Locale) => void;
 }
 
 /**
@@ -149,6 +159,10 @@ export function attachDebugBridge(deps: DebugBridgeDeps): GameDebugBridge {
       scene: deps.world.sceneGraph.toMermaid(),
       actorAi: deps.world.actorGraph.toMermaid(),
     }),
+    platformStatus: () => deps.onGetPlatformStatus(),
+    testAd: (kind: AdKind) => deps.onTestAd(kind),
+    getLocale: () => deps.onGetLocale(),
+    setLocale: (locale: Locale) => deps.onSetLocale(locale),
   };
 
   window.__game = bridge;

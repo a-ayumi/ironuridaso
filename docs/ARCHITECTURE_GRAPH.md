@@ -28,12 +28,23 @@ flowchart LR
   m_src_core_stateMachine_ts["src/core/stateMachine.ts"]
   m_src_core_world_ts["src/core/world.ts"]
   m_src_debug_debugBridge_ts["src/debug/debugBridge.ts"]
+  m_src_i18n_dict_ts["src/i18n/dict.ts"]
+  m_src_i18n_index_ts["src/i18n/index.ts"]
+  m_src_i18n_types_ts["src/i18n/types.ts"]
   m_src_main_ts["src/main.ts"]
+  m_src_platform_adapters_ts["src/platform/adapters.ts"]
+  m_src_platform_index_ts["src/platform/index.ts"]
+  m_src_platform_mockAdOverlay_ts["src/platform/mockAdOverlay.ts"]
+  m_src_platform_platformManager_ts["src/platform/platformManager.ts"]
+  m_src_platform_sdkGlobals_ts["src/platform/sdkGlobals.ts"]
+  m_src_platform_types_ts["src/platform/types.ts"]
   m_src_render_dioramaRenderer_ts["src/render/dioramaRenderer.ts"]
   m_src_ui_hud_ts["src/ui/hud.ts"]
   m_src_ui_inputController_ts["src/ui/inputController.ts"]
   m_src_ui_quickTuneDock_ts["src/ui/quickTuneDock.ts"]
   m_src_ui_radarChart_ts["src/ui/radarChart.ts"]
+  m_tests_i18n_test_ts["tests/i18n.test.ts"]
+  m_tests_platform_test_ts["tests/platform.test.ts"]
   m_tests_sim_test_ts["tests/sim.test.ts"]
   m_src_audio_soundEngine_ts --> m_src_config_constants_ts
   m_src_audio_soundEngine_ts --> m_src_core_world_ts
@@ -59,31 +70,61 @@ flowchart LR
   m_src_debug_debugBridge_ts --> m_src_config_constants_ts
   m_src_debug_debugBridge_ts --> m_src_core_progression_ts
   m_src_debug_debugBridge_ts --> m_src_core_world_ts
+  m_src_debug_debugBridge_ts --> m_src_i18n_index_ts
+  m_src_debug_debugBridge_ts --> m_src_platform_index_ts
   m_src_debug_debugBridge_ts --> m_src_render_dioramaRenderer_ts
   m_src_debug_debugBridge_ts --> m_src_ui_quickTuneDock_ts
+  m_src_i18n_dict_ts --> m_src_config_constants_ts
+  m_src_i18n_dict_ts --> m_src_core_progression_ts
+  m_src_i18n_dict_ts --> m_src_i18n_types_ts
+  m_src_i18n_index_ts --> m_src_config_constants_ts
+  m_src_i18n_index_ts --> m_src_core_progression_ts
+  m_src_i18n_index_ts --> m_src_i18n_dict_ts
+  m_src_i18n_index_ts --> m_src_i18n_types_ts
   m_src_main_ts --> m_src_audio_soundEngine_ts
   m_src_main_ts --> m_src_config_constants_ts
   m_src_main_ts --> m_src_core_progression_ts
   m_src_main_ts --> m_src_core_saveSchema_ts
   m_src_main_ts --> m_src_core_world_ts
   m_src_main_ts --> m_src_debug_debugBridge_ts
+  m_src_main_ts --> m_src_i18n_index_ts
+  m_src_main_ts --> m_src_platform_index_ts
   m_src_main_ts --> m_src_render_dioramaRenderer_ts
   m_src_main_ts --> m_src_ui_hud_ts
   m_src_main_ts --> m_src_ui_inputController_ts
   m_src_main_ts --> m_src_ui_quickTuneDock_ts
+  m_src_platform_adapters_ts --> m_src_platform_sdkGlobals_ts
+  m_src_platform_adapters_ts --> m_src_platform_types_ts
+  m_src_platform_index_ts --> m_src_platform_adapters_ts
+  m_src_platform_index_ts --> m_src_platform_mockAdOverlay_ts
+  m_src_platform_index_ts --> m_src_platform_platformManager_ts
+  m_src_platform_index_ts --> m_src_platform_sdkGlobals_ts
+  m_src_platform_index_ts --> m_src_platform_types_ts
+  m_src_platform_mockAdOverlay_ts --> m_src_platform_types_ts
+  m_src_platform_platformManager_ts --> m_src_platform_types_ts
   m_src_render_dioramaRenderer_ts --> m_src_config_constants_ts
   m_src_render_dioramaRenderer_ts --> m_src_core_arenaMap_ts
   m_src_render_dioramaRenderer_ts --> m_src_core_world_ts
   m_src_ui_hud_ts --> m_src_config_constants_ts
   m_src_ui_hud_ts --> m_src_core_world_ts
+  m_src_ui_hud_ts --> m_src_i18n_index_ts
   m_src_ui_hud_ts --> m_src_ui_quickTuneDock_ts
   m_src_ui_inputController_ts --> m_src_core_battleAi_ts
+  m_src_ui_inputController_ts --> m_src_i18n_index_ts
   m_src_ui_quickTuneDock_ts --> m_src_config_constants_ts
   m_src_ui_quickTuneDock_ts --> m_src_core_progression_ts
   m_src_ui_quickTuneDock_ts --> m_src_core_stateMachine_ts
   m_src_ui_quickTuneDock_ts --> m_src_core_world_ts
+  m_src_ui_quickTuneDock_ts --> m_src_i18n_index_ts
   m_src_ui_quickTuneDock_ts --> m_src_ui_radarChart_ts
   m_src_ui_radarChart_ts --> m_src_core_progression_ts
+  m_tests_i18n_test_ts --> m_src_config_constants_ts
+  m_tests_i18n_test_ts --> m_src_core_progression_ts
+  m_tests_i18n_test_ts --> m_src_core_world_ts
+  m_tests_i18n_test_ts --> m_src_i18n_index_ts
+  m_tests_platform_test_ts --> m_src_audio_soundEngine_ts
+  m_tests_platform_test_ts --> m_src_platform_index_ts
+  m_tests_platform_test_ts --> m_src_platform_types_ts
   m_tests_sim_test_ts --> m_src_audio_soundEngine_ts
   m_tests_sim_test_ts --> m_src_config_constants_ts
   m_tests_sim_test_ts --> m_src_core_arenaMap_ts

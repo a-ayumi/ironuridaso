@@ -38,6 +38,9 @@ function walkFiles(dir, predicate, excludePrefixes = []) {
 function classifyLayer(relPath) {
   if (relPath.startsWith('src/config/')) return 'config';
   if (relPath.startsWith('src/core/')) return 'core';
+  if (relPath.startsWith('src/i18n/')) return 'i18n';
+  if (relPath.startsWith('src/platform/')) return 'platform';
+  if (relPath.startsWith('src/audio/')) return 'audio';
   if (relPath.startsWith('src/render/')) return 'render';
   if (relPath.startsWith('src/ui/')) return 'ui';
   if (relPath.startsWith('src/debug/')) return 'debug';

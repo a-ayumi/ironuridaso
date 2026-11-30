@@ -8,7 +8,6 @@ import {
   type ShotPatternId,
   type SimSpeed,
   STAGE_IDS,
-  STAGE_PRESETS,
   type StageId,
   WORLD_CONFIG,
 } from './config/constants';
@@ -16,6 +15,21 @@ import type { MemberId, ParamKey } from './core/progression';
 import { parseSaveData } from './core/saveSchema';
 import { type ArenaCard, GameWorld } from './core/world';
 import { attachDebugBridge } from './debug/debugBridge';
+import {
+  getDict,
+  getLeagueLabel,
+  getStageShortLabel,
+  LANG_STORAGE_KEY,
+  type LeagueRankKey,
+  type Locale,
+  resolveInitialLocale,
+} from './i18n';
+import {
+  type AdLifecycleHooks,
+  createPlatformManager,
+  type PlatformId,
+  resolvePlatformId,
+} from './platform';
 import { DioramaRenderer } from './render/dioramaRenderer';
 import { HudController } from './ui/hud';
 import { InputController } from './ui/inputController';
@@ -27,6 +41,8 @@ interface BootOptions {
   autostart: boolean;
   mode: ControlMode;
   stage: StageId;
+  platform: PlatformId;
+  mockAds: boolean;
 }
 
 function parseBootOptions(search: string): BootOptions {
@@ -50,17 +66,10 @@ function parseBootOptions(search: string): BootOptions {
     stageParam && (STAGE_IDS as readonly string[]).includes(stageParam)
       ? (stageParam as StageId)
       : 'large';
-  return { seed, quality, autostart, mode, stage };
-}
-
-function readRawSave(): unknown | null {
-  try {
-    const raw = window.localStorage.getItem(SAVE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as unknown;
-  } catch {
-    return null;
-  }
+  const mockAdsParam = params.get('mockads');
+  const mockAds = mockAdsParam === '1' || mockAdsParam === 'true';
+  const platform = resolvePlatformId(import.meta.env.VITE_PLATFORM, search);
+  return { seed, quality, autostart, mode, stage, platform, mockAds };
 }
 
 function nextSimSpeed(current: SimSpeed): SimSpeed {
@@ -74,11 +83,20 @@ function nextStageId(current: StageId): StageId {
   return STAGE_IDS[(idx + 1) % STAGE_IDS.length] ?? 'large';
 }
 
-function mountBootSplash(container: HTMLElement): void {
+function toLeagueRankKey(leagueName: string): LeagueRankKey {
+  const head = leagueName.trim().charAt(0).toUpperCase();
+  if (head === 'C' || head === 'B' || head === 'A' || head === 'S') {
+    return head;
+  }
+  return 'D';
+}
+
+function mountBootSplash(container: HTMLElement, locale: Locale): void {
+  const d = getDict(locale);
   const splash = document.createElement('div');
   splash.className = 'app-splash';
   splash.setAttribute('role', 'status');
-  splash.setAttribute('aria-label', 'ぬりだそ 起動中');
+  splash.setAttribute('aria-label', d.splashAriaLabel);
 
   const inner = document.createElement('div');
   inner.className = 'app-splash-inner';
@@ -86,13 +104,13 @@ function mountBootSplash(container: HTMLElement): void {
   const icon = document.createElement('img');
   icon.className = 'app-splash-icon';
   icon.src = './icon-192.png';
-  icon.alt = 'ぬりだそ';
+  icon.alt = d.appTitle;
   icon.width = 96;
   icon.height = 96;
 
   const title = document.createElement('div');
   title.className = 'app-splash-title';
-  title.textContent = 'ぬりだそ';
+  title.textContent = d.appTitle;
 
   const sub = document.createElement('div');
   sub.className = 'app-splash-sub';
@@ -140,6 +158,37 @@ function bootstrap(): void {
   }
 
   const opts = parseBootOptions(window.location.search);
+  const platform = createPlatformManager({
+    platformId: opts.platform,
+    mockAds: opts.mockAds,
+    mountEl: appEl,
+  });
+  const platformCaps = platform.getCapabilities();
+  let currentLocale: Locale = resolveInitialLocale({
+    search: window.location.search,
+    saved: platform.readStorage(LANG_STORAGE_KEY),
+    navigatorLang:
+      typeof navigator !== 'undefined' ? navigator.language : undefined,
+    isWebDriver:
+      typeof navigator !== 'undefined' ? Boolean(navigator.webdriver) : false,
+  });
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = currentLocale;
+  }
+  void platform.init().finally(() => {
+    platform.loadingFinished();
+  });
+
+  const readRawSave = (): unknown | null => {
+    try {
+      const raw = platform.readStorage(SAVE_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw) as unknown;
+    } catch {
+      return null;
+    }
+  };
+
   let currentSeed = opts.seed;
   const world = new GameWorld(currentSeed, opts.quality, opts.stage);
   world.setControlMode(opts.mode);
@@ -182,6 +231,34 @@ function bootstrap(): void {
   let preArenaStageId: StageId | null = null;
   let autoNextTimer: number | null = null;
   let autoNextRemain = 0;
+  let adPausedByPlatform = false;
+  let rewardAdBusy = false;
+
+  const syncPlatformGameplay = (sceneState: string): void => {
+    const visible =
+      typeof document === 'undefined' || document.visibilityState === 'visible';
+    if (sceneState === 'playing' && !adPausedByPlatform && visible) {
+      platform.gameplayStart();
+    } else {
+      platform.gameplayStop();
+    }
+  };
+
+  const adLifecycleHooks: AdLifecycleHooks = {
+    onAdStart: () => {
+      adPausedByPlatform = true;
+      cancelAutoNext();
+      input.exitPointerLock();
+      soundEngine.setSuspendedByPlatform(true);
+    },
+    onAdEnd: () => {
+      adPausedByPlatform = false;
+      if (document.visibilityState === 'visible') {
+        soundEngine.setSuspendedByPlatform(false);
+      }
+      syncPlatformGameplay(world.sceneGraph.getState());
+    },
+  };
 
   const cancelAutoNext = (): void => {
     if (autoNextTimer !== null) {
@@ -235,17 +312,24 @@ function bootstrap(): void {
   const hasSavedInitial = readRawSave() !== null;
 
   const saveToStorage = (silent = false): boolean => {
+    const d = getDict(currentLocale);
     try {
       const payload = JSON.stringify(world.toSaveData(Date.now()));
-      window.localStorage.setItem(SAVE_KEY, payload);
+      const written = platform.writeStorage(SAVE_KEY, payload);
+      if (!written) {
+        if (!silent) {
+          hud.showToast(d.toastSaveFailed);
+        }
+        return false;
+      }
       hud.setHasSaved(true);
       if (!silent) {
-        hud.showToast('セーブ完了');
+        hud.showToast(d.toastSaved);
       }
       return true;
     } catch {
       if (!silent) {
-        hud.showToast('保存失敗');
+        hud.showToast(d.toastSaveFailed);
       }
       return false;
     }
@@ -259,19 +343,16 @@ function bootstrap(): void {
 
   const loadFromStorage = (): { ok: true } | { ok: false; error: string } => {
     cancelAutoNext();
+    const d = getDict(currentLocale);
     const raw = readRawSave();
     if (raw === null) {
-      hud.showToast('セーブデータなし');
+      hud.showToast(d.toastNoSave);
       return { ok: false, error: 'missing or invalid json' };
     }
     const res = world.loadSaveData(raw);
     if (!res.ok) {
-      hud.showToast('旧版データを破棄しました');
-      try {
-        window.localStorage.removeItem(SAVE_KEY);
-      } catch {
-        // storage disabled
-      }
+      hud.showToast(d.toastSaveDiscarded);
+      platform.removeStorage(SAVE_KEY);
       hud.setHasSaved(false);
       return res;
     }
@@ -283,9 +364,11 @@ function bootstrap(): void {
     syncVisuals();
     const idle = world.getPendingIdleCredits(Date.now());
     if (idle.credits > 0) {
-      hud.showToast(`復元完了 (+${idle.credits} CR 回収可)`);
+      hud.showToast(
+        `${d.toastLoadedIdlePrefix}${idle.credits}${d.toastLoadedIdleSuffix}`,
+      );
     } else {
-      hud.showToast('データを復元しました');
+      hud.showToast(d.toastLoaded);
     }
     return { ok: true };
   };
@@ -329,11 +412,17 @@ function bootstrap(): void {
     currentSeed = (currentSeed + 1) >>> 0;
     const prev = world.getMetrics();
     lastAudioFxId = 0;
+    const d = getDict(currentLocale);
     if (prev.matchKind === 'league') {
       world.startLeagueMatch(prev.controlMode, currentSeed);
       syncVisuals();
       soundEngine.playUiConfirm();
-      hud.showToast(`${world.getMetrics().leagueName} 次戦`);
+      const leagueLabel = getLeagueLabel(
+        currentLocale,
+        toLeagueRankKey(world.getMetrics().leagueName),
+        world.getMetrics().leagueName,
+      );
+      hud.showToast(`${leagueLabel}${d.toastNextLeagueSuffix}`);
       return;
     }
     const nextStage = nextStageId(world.getStageId());
@@ -342,7 +431,20 @@ function bootstrap(): void {
     world.start();
     syncVisuals();
     soundEngine.playUiConfirm();
-    hud.showToast(`次戦 (${STAGE_PRESETS[nextStage].shortLabel})`);
+    hud.showToast(
+      `${d.toastNextMatchPrefix} (${getStageShortLabel(currentLocale, nextStage)})`,
+    );
+  };
+
+  const requestRematchWithAd = (): void => {
+    if (platformCaps.supportsMidgameAd && !adPausedByPlatform) {
+      cancelAutoNext();
+      void platform.showMidgameAd(adLifecycleHooks).finally(() => {
+        startRematch();
+      });
+      return;
+    }
+    startRematch();
   };
 
   const openManager = (tab?: DockTab): void => {
@@ -393,14 +495,25 @@ function bootstrap(): void {
     const nextStage = STAGE_IDS[(currentIdx + 1) % STAGE_IDS.length] ?? 'large';
     const wasTitle = world.sceneGraph.getState() === 'title';
     applyStage(nextStage, !wasTitle);
-    hud.showToast(`場: ${STAGE_PRESETS[nextStage].shortLabel}`);
+    const d = getDict(currentLocale);
+    hud.showToast(
+      `${d.toastStagePrefix}${getStageShortLabel(currentLocale, nextStage)}`,
+    );
   };
 
   const toggleControlModeCycle = (): void => {
     const nextMode: ControlMode =
       world.getMetrics().controlMode === 'manual' ? 'spectate' : 'manual';
     applyControlMode(nextMode);
-    hud.showToast(nextMode === 'spectate' ? 'AI観戦モード' : '手動TPSモード');
+    const d = getDict(currentLocale);
+    hud.showToast(
+      nextMode === 'spectate' ? d.toastModeSpectate : d.toastModeManual,
+    );
+  };
+
+  let applyLocale = (_nextLocale: Locale): void => {};
+  const toggleLocale = (): void => {
+    applyLocale(currentLocale === 'ja' ? 'en' : 'ja');
   };
 
   const hud = new HudController(
@@ -434,7 +547,39 @@ function bootstrap(): void {
         loadFromStorage();
       },
       onRematch: () => {
-        startRematch();
+        requestRematchWithAd();
+      },
+      onToggleLocale: toggleLocale,
+      onDoubleRewardAd: () => {
+        if (
+          rewardAdBusy ||
+          !platformCaps.supportsRewardedAd ||
+          !world.canDoubleMatchReward()
+        ) {
+          return;
+        }
+        rewardAdBusy = true;
+        cancelAutoNext();
+        syncVisuals();
+        void platform
+          .showRewardedAd(adLifecycleHooks)
+          .then((granted) => {
+            const d = getDict(currentLocale);
+            if (granted) {
+              const bonus = world.claimMatchRewardDouble();
+              if (bonus > 0) {
+                soundEngine.playUpgradeChime();
+                autoSave();
+                hud.showToast(`${d.toastDoubleClaimedPrefix}${bonus}CR`);
+              }
+            } else {
+              hud.showToast(d.toastAdUnavailable);
+            }
+          })
+          .finally(() => {
+            rewardAdBusy = false;
+            syncVisuals();
+          });
       },
       onExitArena: () => {
         cancelAutoNext();
@@ -449,7 +594,7 @@ function bootstrap(): void {
         quickDockUserOverride = true;
         syncVisuals();
         soundEngine.playUiConfirm();
-        hud.showToast('通常モードへ戻りました');
+        hud.showToast(getDict(currentLocale).toastReturnedNormal);
       },
       onFastFinishArena: () => {
         if (world.sceneGraph.getState() === 'playing') {
@@ -467,6 +612,8 @@ function bootstrap(): void {
       },
     },
     hasSavedInitial,
+    currentLocale,
+    platformCaps.supportsRewardedAd,
   );
 
   const canvasEl =
@@ -488,154 +635,178 @@ function bootstrap(): void {
       hud.setPointerLocked(locked);
     },
   });
+  input.setLocale(currentLocale);
 
-  const quickDock = new QuickTuneDock(hud.getDockContainer(), {
-    getCareer: () => world.getCareer(),
-    getPendingIdleCredits: () => world.getPendingIdleCredits(Date.now()),
-    onClaimIdleCredits: () => {
-      const res = world.claimIdleCredits(Date.now());
-      syncVisuals();
-      if (res.credits > 0) {
-        soundEngine.playUpgradeChime();
-      }
-      autoSave();
-      return res;
-    },
-    onClaimBailout: () => {
-      const added = world.claimBailoutCredits();
-      if (added > 0) {
+  const quickDock = new QuickTuneDock(
+    hud.getDockContainer(),
+    {
+      getCareer: () => world.getCareer(),
+      getPendingIdleCredits: () => world.getPendingIdleCredits(Date.now()),
+      onClaimIdleCredits: () => {
+        const res = world.claimIdleCredits(Date.now());
         syncVisuals();
-        soundEngine.playUpgradeChime();
+        if (res.credits > 0) {
+          soundEngine.playUpgradeChime();
+        }
         autoSave();
-      }
-      return added;
-    },
-    onStartLeagueMatch: (mode) => {
-      cancelAutoNext();
-      soundEngine.unlock();
-      currentSeed = (currentSeed + 17) >>> 0;
-      world.startLeagueMatch(mode, currentSeed);
-      lastAudioFxId = 0;
-      quickDockUserOverride = mode === 'manual' ? false : null;
-      syncVisuals();
-      soundEngine.playUiConfirm();
-      hud.showToast(`${world.getMetrics().leagueName} 開戦`);
-    },
-    onQuickMatch: (count) => runQuickMatch(count),
-    onRunBenchmark: (matches) => runBenchmark(matches),
-    getArenaCard: () => getOrCreateArenaCard(),
-    onDrawArenaCard: () => {
-      currentArenaCard = world.generateArenaCard();
-      return currentArenaCard;
-    },
-    onStartArenaBet: (card, side, betCredits) => {
-      cancelAutoNext();
-      soundEngine.unlock();
-      const stageBeforeArena = world.getStageId();
-      const ok = world.startArenaBetMatch(card, side, betCredits);
-      if (ok) {
-        preArenaStageId = stageBeforeArena;
-        currentArenaCard = null;
-        lastAudioFxId = 0;
-        syncVisuals();
-        soundEngine.playUiConfirm();
-        hud.showToast(
-          `賭場開始: ${side === 'white' ? '白' : '黒'} ${betCredits}CR`,
-        );
-      }
-      return ok;
-    },
-    onAdjustParam: (memberId, key, delta) => {
-      const ok = world.adjustParam(memberId, key, delta);
-      if (ok) {
-        syncVisuals();
-        soundEngine.playStepTick(delta > 0);
-        autoSave();
-      }
-      return ok;
-    },
-    onResetParams: (memberId) => {
-      const ok = world.resetParams(memberId);
-      if (ok) {
-        syncVisuals();
-        soundEngine.playStepTick(false);
-        autoSave();
-      }
-      return ok;
-    },
-    onSelectShotPattern: (memberId, pattern) => {
-      const ok = world.setShotPattern(memberId, pattern);
-      if (ok) {
-        syncVisuals();
-        soundEngine.playStepTick(true);
-        autoSave();
-      }
-      return ok;
-    },
-    onBuyPointsCap: (memberId) => {
-      const ok = world.buyPointsCap(memberId);
-      if (ok) {
-        syncVisuals();
-        soundEngine.playUpgradeChime();
-        autoSave();
-      }
-      return ok;
-    },
-    onBuyPromptSlot: (memberId) => {
-      const ok = world.buyPromptSlot(memberId);
-      if (ok) {
-        syncVisuals();
-        soundEngine.playUpgradeChime();
-        autoSave();
-      }
-      return ok;
-    },
-    onUpdatePrompt: (memberId, slotIndex, patch) => {
-      const ok = world.updatePrompt(memberId, slotIndex, patch);
-      if (ok) {
-        syncVisuals();
-        soundEngine.playStepTick(true);
-        autoSave();
-      }
-      return ok;
-    },
-    onToggleControlMode: toggleControlModeCycle,
-    onToggleSimSpeed: () => {
-      applySimSpeed(nextSimSpeed(world.getMetrics().simSpeed));
-    },
-    onToggleStage: toggleStageCycle,
-    onToggleQuality: () => {
-      applyQuality(world.quality === 'high' ? 'low' : 'high');
-    },
-    onToggleSound: () => {
-      const nextSound = !world.soundEnabled;
-      applySoundEnabled(nextSound);
-      if (nextSound) {
+        return res;
+      },
+      onClaimBailout: async () => {
+        if (platformCaps.supportsRewardedAd) {
+          const granted = await platform.showRewardedAd(adLifecycleHooks);
+          if (!granted) {
+            hud.showToast(getDict(currentLocale).toastAdUnavailable);
+            return 0;
+          }
+        }
+        const added = world.claimBailoutCredits();
+        if (added > 0) {
+          syncVisuals();
+          soundEngine.playUpgradeChime();
+          autoSave();
+        }
+        return added;
+      },
+      onStartLeagueMatch: (mode) => {
+        cancelAutoNext();
         soundEngine.unlock();
+        currentSeed = (currentSeed + 17) >>> 0;
+        world.startLeagueMatch(mode, currentSeed);
+        lastAudioFxId = 0;
+        quickDockUserOverride = mode === 'manual' ? false : null;
+        syncVisuals();
         soundEngine.playUiConfirm();
-      }
-      autoSave();
-      hud.showToast(nextSound ? '音: ON' : '音: OFF');
+        const d = getDict(currentLocale);
+        const leagueLabel = getLeagueLabel(
+          currentLocale,
+          toLeagueRankKey(world.getMetrics().leagueName),
+          world.getMetrics().leagueName,
+        );
+        hud.showToast(`${leagueLabel}${d.toastLeagueStartSuffix}`);
+      },
+      onQuickMatch: (count) => runQuickMatch(count),
+      onRunBenchmark: (matches) => runBenchmark(matches),
+      getArenaCard: () => getOrCreateArenaCard(),
+      onDrawArenaCard: () => {
+        currentArenaCard = world.generateArenaCard();
+        return currentArenaCard;
+      },
+      onStartArenaBet: (card, side, betCredits) => {
+        cancelAutoNext();
+        soundEngine.unlock();
+        const stageBeforeArena = world.getStageId();
+        const ok = world.startArenaBetMatch(card, side, betCredits);
+        if (ok) {
+          preArenaStageId = stageBeforeArena;
+          currentArenaCard = null;
+          lastAudioFxId = 0;
+          syncVisuals();
+          soundEngine.playUiConfirm();
+          const d = getDict(currentLocale);
+          const sideText =
+            side === 'white' ? d.teamWhiteShort : d.teamBlackShort;
+          hud.showToast(
+            `${d.toastBetStartPrefix}: ${sideText} ${betCredits}CR`,
+          );
+        }
+        return ok;
+      },
+      onAdjustParam: (memberId, key, delta) => {
+        const ok = world.adjustParam(memberId, key, delta);
+        if (ok) {
+          syncVisuals();
+          soundEngine.playStepTick(delta > 0);
+          autoSave();
+        }
+        return ok;
+      },
+      onResetParams: (memberId) => {
+        const ok = world.resetParams(memberId);
+        if (ok) {
+          syncVisuals();
+          soundEngine.playStepTick(false);
+          autoSave();
+        }
+        return ok;
+      },
+      onSelectShotPattern: (memberId, pattern) => {
+        const ok = world.setShotPattern(memberId, pattern);
+        if (ok) {
+          syncVisuals();
+          soundEngine.playStepTick(true);
+          autoSave();
+        }
+        return ok;
+      },
+      onBuyPointsCap: (memberId) => {
+        const ok = world.buyPointsCap(memberId);
+        if (ok) {
+          syncVisuals();
+          soundEngine.playUpgradeChime();
+          autoSave();
+        }
+        return ok;
+      },
+      onBuyPromptSlot: (memberId) => {
+        const ok = world.buyPromptSlot(memberId);
+        if (ok) {
+          syncVisuals();
+          soundEngine.playUpgradeChime();
+          autoSave();
+        }
+        return ok;
+      },
+      onUpdatePrompt: (memberId, slotIndex, patch) => {
+        const ok = world.updatePrompt(memberId, slotIndex, patch);
+        if (ok) {
+          syncVisuals();
+          soundEngine.playStepTick(true);
+          autoSave();
+        }
+        return ok;
+      },
+      onToggleControlMode: toggleControlModeCycle,
+      onToggleSimSpeed: () => {
+        applySimSpeed(nextSimSpeed(world.getMetrics().simSpeed));
+      },
+      onToggleStage: toggleStageCycle,
+      onToggleQuality: () => {
+        applyQuality(world.quality === 'high' ? 'low' : 'high');
+      },
+      onToggleSound: () => {
+        const nextSound = !world.soundEnabled;
+        applySoundEnabled(nextSound);
+        if (nextSound) {
+          soundEngine.unlock();
+          soundEngine.playUiConfirm();
+        }
+        autoSave();
+        const d = getDict(currentLocale);
+        hud.showToast(nextSound ? d.toastSoundOn : d.toastSoundOff);
+      },
+      onTogglePause: () => {
+        const state = world.sceneGraph.getState();
+        if (state === 'playing') {
+          world.pause();
+        } else if (state === 'paused') {
+          world.resume();
+        }
+        syncVisuals();
+      },
+      onToggleLocale: toggleLocale,
+      onSave: () => saveToStorage(false),
+      onRematch: requestRematchWithAd,
+      onToggleOpen: (open) => {
+        quickDockUserOverride = open;
+        syncVisuals();
+      },
+      onNotify: (message) => {
+        hud.showToast(message);
+      },
     },
-    onTogglePause: () => {
-      const state = world.sceneGraph.getState();
-      if (state === 'playing') {
-        world.pause();
-      } else if (state === 'paused') {
-        world.resume();
-      }
-      syncVisuals();
-    },
-    onSave: () => saveToStorage(false),
-    onRematch: startRematch,
-    onToggleOpen: (open) => {
-      quickDockUserOverride = open;
-      syncVisuals();
-    },
-    onNotify: (message) => {
-      hud.showToast(message);
-    },
-  });
+    currentLocale,
+    platformCaps.supportsRewardedAd,
+  );
 
   const computeGoalRelAngleRad = (
     metrics: ReturnType<typeof world.getMetrics>,
@@ -690,12 +861,41 @@ function bootstrap(): void {
 
   const syncVisuals = (): void => {
     const metrics = world.getMetrics();
+    syncPlatformGameplay(metrics.sceneState);
     syncDockAndInsets(metrics);
     renderer.sync(world);
     hud.update(metrics, world.getCommentary(), computeGoalRelAngleRad(metrics));
+    hud.setDoubleRewardState(
+      world.canDoubleMatchReward(),
+      world.isMatchRewardDoubled(),
+      metrics.matchResult?.rewardCredits ?? 0,
+      rewardAdBusy,
+    );
+    hud.setDoubleRewardState(
+      world.canDoubleMatchReward(),
+      world.isMatchRewardDoubled(),
+      metrics.matchResult?.rewardCredits ?? 0,
+      rewardAdBusy,
+    );
     if (renderEnabled) {
       renderer.render();
     }
+  };
+
+  applyLocale = (nextLocale: Locale): void => {
+    if (currentLocale === nextLocale) {
+      return;
+    }
+    currentLocale = nextLocale;
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = nextLocale;
+    }
+    platform.writeStorage(LANG_STORAGE_KEY, nextLocale);
+    hud.setLocale(nextLocale);
+    quickDock.setLocale(nextLocale);
+    input.setLocale(nextLocale);
+    syncVisuals();
+    hud.showToast(getDict(nextLocale).toastLocaleChanged);
   };
 
   attachDebugBridge({
@@ -750,12 +950,19 @@ function bootstrap(): void {
     onQuickMatch: (count = 1) => runQuickMatch(count),
     onSave: () => saveToStorage(false),
     onLoadSaved: loadFromStorage,
+    onGetPlatformStatus: () => platform.getStatus(),
+    onTestAd: (kind) =>
+      kind === 'rewarded'
+        ? platform.showRewardedAd(adLifecycleHooks)
+        : platform.showMidgameAd(adLifecycleHooks),
+    onGetLocale: () => currentLocale,
+    onSetLocale: applyLocale,
   });
 
   if (!opts.autostart) {
-    mountBootSplash(appEl);
+    mountBootSplash(appEl, currentLocale);
     if (hasSavedInitial) {
-      hud.showToast('保存データあり（「続きから」で再開）');
+      hud.showToast(getDict(currentLocale).toastHasSave);
     }
   }
 
@@ -797,7 +1004,14 @@ function bootstrap(): void {
   window.addEventListener('keydown', markUserGesture, { capture: true });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
+      soundEngine.setSuspendedByPlatform(true);
+      platform.gameplayStop();
       autoSave();
+    } else {
+      if (!adPausedByPlatform) {
+        soundEngine.setSuspendedByPlatform(false);
+      }
+      syncPlatformGameplay(world.sceneGraph.getState());
     }
   });
   window.addEventListener('pagehide', () => {
@@ -810,7 +1024,7 @@ function bootstrap(): void {
   const tick = (now: number) => {
     window.requestAnimationFrame(tick);
 
-    if (document.visibilityState === 'hidden') {
+    if (document.visibilityState === 'hidden' || adPausedByPlatform) {
       lastFrameAt = now;
       return;
     }
@@ -879,11 +1093,26 @@ function bootstrap(): void {
       if (metrics.matchResult?.betOutcome === 'win') {
         soundEngine.playUpgradeChime();
       }
+      if (
+        metrics.matchResult?.promoted ||
+        metrics.matchResult?.winner === 'white'
+      ) {
+        platform.happyTime();
+      }
+      syncPlatformGameplay(metrics.sceneState);
       autoSave();
+    } else if (beforeMetrics.sceneState !== metrics.sceneState) {
+      syncPlatformGameplay(metrics.sceneState);
     }
     syncDockAndInsets(metrics);
     renderer.sync(world);
     hud.update(metrics, world.getCommentary(), computeGoalRelAngleRad(metrics));
+    hud.setDoubleRewardState(
+      world.canDoubleMatchReward(),
+      world.isMatchRewardDoubled(),
+      metrics.matchResult?.rewardCredits ?? 0,
+      rewardAdBusy,
+    );
     if (
       beforeMetrics.sceneState === 'playing' &&
       metrics.sceneState === 'gameover' &&

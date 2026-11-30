@@ -1,4 +1,5 @@
 import type { UnitCommand } from '../core/battleAi';
+import { getDict, type Locale } from '../i18n';
 
 export interface InputControllerOptions {
   /** ポインタ操作・Pointer Lock・右クリック抑止の対象となる描画キャンバス */
@@ -50,6 +51,7 @@ export class InputController {
   private readonly touchRoot: HTMLElement;
   private readonly touchPad: HTMLElement;
   private readonly touchKnob: HTMLElement;
+  private readonly padLabel: HTMLSpanElement;
   private readonly fireBtn: HTMLButtonElement;
   private readonly swimBtn: HTMLButtonElement;
 
@@ -87,10 +89,10 @@ export class InputController {
     padRing.className = 'touch-pad-ring';
     this.touchKnob = document.createElement('div');
     this.touchKnob.className = 'touch-pad-knob';
-    const padLabel = document.createElement('span');
-    padLabel.className = 'touch-pad-label';
-    padLabel.textContent = '移動';
-    this.touchPad.append(padRing, this.touchKnob, padLabel);
+    this.padLabel = document.createElement('span');
+    this.padLabel.className = 'touch-pad-label';
+    this.padLabel.textContent = '移動';
+    this.touchPad.append(padRing, this.touchKnob, this.padLabel);
 
     const actionsGrid = document.createElement('div');
     actionsGrid.className = 'touch-actions-grid';
@@ -453,6 +455,14 @@ export class InputController {
       fire,
       swim,
     };
+  }
+
+  setLocale(locale: Locale): void {
+    const d = getDict(locale);
+    this.touchPad.setAttribute('aria-label', d.touchPadAria);
+    this.padLabel.textContent = d.touchPadLabel;
+    this.swimBtn.textContent = d.touchSwimLabel;
+    this.fireBtn.textContent = d.touchFireLabel;
   }
 
   dispose(): void {

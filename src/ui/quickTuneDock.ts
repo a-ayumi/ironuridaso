@@ -5,7 +5,6 @@ import {
   SHOT_PATTERN_IDS,
   type ShotPatternId,
   type SimSpeed,
-  STAGE_PRESETS,
   type StageId,
   type TeamId,
 } from '../config/constants';
@@ -19,9 +18,7 @@ import {
   type MemberId,
   PARAM_KEYS,
   type ParamKey,
-  PROMPT_ACTION_SHORT_LABELS,
   PROMPT_ACTIONS,
-  PROMPT_CONDITION_SHORT_LABELS,
   PROMPT_CONDITIONS,
   type PromptAction,
   type PromptCondition,
@@ -34,6 +31,17 @@ import type {
   MatchKind,
   QuickMatchSummary,
 } from '../core/world';
+import {
+  getDict,
+  getLeagueLabel,
+  getParamShortLabel,
+  getPromptActionLabel,
+  getPromptConditionLabel,
+  getShotShortLabel,
+  getStageShortLabel,
+  type LeagueRankKey,
+  type Locale,
+} from '../i18n';
 import { type RadarAxis, RadarChart, SHORT_PARAM_LABELS } from './radarChart';
 
 export type DockTab = 'roster' | 'league' | 'arena';
@@ -58,7 +66,7 @@ export interface QuickTuneDockCallbacks {
     readonly credits: number;
     readonly elapsedSec: number;
   };
-  onClaimBailout: () => number;
+  onClaimBailout: () => number | Promise<number>;
   onStartLeagueMatch: (mode: ControlMode) => void;
   onQuickMatch: (count: number) => QuickMatchSummary;
   onRunBenchmark: (matches: number) => BenchmarkReport;
@@ -85,6 +93,7 @@ export interface QuickTuneDockCallbacks {
   onToggleQuality: () => void;
   onToggleSound: () => void;
   onTogglePause: () => void;
+  onToggleLocale: () => void;
   onSave: () => void;
   onRematch: () => void;
   onToggleOpen: (open: boolean) => void;
@@ -92,13 +101,13 @@ export interface QuickTuneDockCallbacks {
   onNotify: (message: string) => void;
 }
 
-const SHORT_SHOT_LABELS: Record<ShotPatternId, string> = {
-  standard: '標準',
-  spread: '3拡散',
-  burst: '3連',
-  sniper: '狙撃',
-  lob: '曲射',
-};
+function toLeagueRankKey(leagueName: string): LeagueRankKey {
+  const head = leagueName.trim().charAt(0).toUpperCase();
+  if (head === 'C' || head === 'B' || head === 'A' || head === 'S') {
+    return head;
+  }
+  return 'D';
+}
 
 /**
  * 全操作を集約したメインページ統合パネル（スマホ下部固定シート / PC 右ドック）。
@@ -116,10 +125,15 @@ export class QuickTuneDock {
   private readonly stageBtn: HTMLButtonElement;
   private readonly qualityBtn: HTMLButtonElement;
   private readonly soundBtn: HTMLButtonElement;
+  private readonly langBtn: HTMLButtonElement;
   private readonly pauseBtn: HTMLButtonElement;
+  private readonly saveBtn: HTMLButtonElement;
+  private readonly rematchBtn: HTMLButtonElement;
   private readonly toggleBtn: HTMLButtonElement;
   private readonly bodyEl: HTMLElement;
 
+  private locale: Locale;
+  private readonly supportsRewardedAd: boolean;
   private activeTab: DockTab = 'roster';
   private openFlag = false;
   private sceneVisible = false;
@@ -132,14 +146,23 @@ export class QuickTuneDock {
   private lastBenchmark: BenchmarkReport | null = null;
   private lastBodySignature = '';
   private lastControlsSignature = '';
+  private lastControlState: DockControlState | null = null;
   private lastMatchKind: MatchKind = 'free';
 
-  constructor(container: HTMLElement, callbacks: QuickTuneDockCallbacks) {
+  constructor(
+    container: HTMLElement,
+    callbacks: QuickTuneDockCallbacks,
+    initialLocale: Locale = 'ja',
+    supportsRewardedAd = false,
+  ) {
     this.callbacks = callbacks;
+    this.locale = initialLocale;
+    this.supportsRewardedAd = supportsRewardedAd;
+    const d = getDict(this.locale);
 
     this.root = document.createElement('aside');
     this.root.className = 'quick-dock quick-dock-hidden';
-    this.root.setAttribute('aria-label', '統合コマンドパネル');
+    this.root.setAttribute('aria-label', d.dockAriaLabel);
 
     const stopPropagation = (e: Event) => e.stopPropagation();
     this.root.addEventListener('pointerdown', stopPropagation);
@@ -156,9 +179,9 @@ export class QuickTuneDock {
       readonly id: DockTab;
       readonly label: string;
     }> = [
-      { id: 'roster', label: '育成' },
-      { id: 'league', label: 'リーグ' },
-      { id: 'arena', label: '賭場' },
+      { id: 'roster', label: d.tabRoster },
+      { id: 'league', label: d.tabLeague },
+      { id: 'arena', label: d.tabArena },
     ];
     const btnMap = {} as Record<DockTab, HTMLButtonElement>;
     for (const t of tabMeta) {
@@ -193,7 +216,7 @@ export class QuickTuneDock {
     this.creditsEl.className = 'dock-cr-badge';
     this.creditsEl.textContent = '120CR';
 
-    this.modeBtn = this.createBtn('手動', false, () => {
+    this.modeBtn = this.createBtn(d.dockBtnManual, false, () => {
       this.setSettingsOpen(false);
       this.callbacks.onToggleControlMode();
     });
@@ -204,30 +227,37 @@ export class QuickTuneDock {
 
     const settingsWrap = document.createElement('div');
     settingsWrap.className = 'dock-settings-wrap';
-    this.settingsBtn = this.createBtn('設定', false, () => {
+    this.settingsBtn = this.createBtn(d.dockBtnSettings, false, () => {
       this.setSettingsOpen(!this.settingsOpen);
     });
 
     this.settingsPopover = document.createElement('div');
     this.settingsPopover.className =
       'dock-settings-popover dock-settings-popover-hidden';
-    this.stageBtn = this.createBtn('場: 大(90s)', false, () => {
-      this.callbacks.onToggleStage();
-    });
-    this.qualityBtn = this.createBtn('画質: 高', false, () => {
+    this.stageBtn = this.createBtn(
+      `${d.dockStagePrefix}${getStageShortLabel(this.locale, 'large')}`,
+      false,
+      () => {
+        this.callbacks.onToggleStage();
+      },
+    );
+    this.qualityBtn = this.createBtn(d.dockQualityHigh, false, () => {
       this.callbacks.onToggleQuality();
     });
-    this.soundBtn = this.createBtn('音: ON', false, () => {
+    this.soundBtn = this.createBtn(d.dockSoundOn, false, () => {
       this.callbacks.onToggleSound();
     });
-    this.pauseBtn = this.createBtn('一時停止', false, () => {
+    this.langBtn = this.createBtn(d.langToggleSetting, false, () => {
+      this.callbacks.onToggleLocale();
+    });
+    this.pauseBtn = this.createBtn(d.dockPause, false, () => {
       this.callbacks.onTogglePause();
     });
-    const saveBtn = this.createBtn('保存', false, () => {
+    this.saveBtn = this.createBtn(d.dockSave, false, () => {
       this.callbacks.onSave();
       this.setSettingsOpen(false);
     });
-    const rematchBtn = this.createBtn('再戦', false, () => {
+    this.rematchBtn = this.createBtn(d.dockRematch, false, () => {
       this.callbacks.onRematch();
       this.setSettingsOpen(false);
     });
@@ -235,9 +265,10 @@ export class QuickTuneDock {
       this.stageBtn,
       this.qualityBtn,
       this.soundBtn,
+      this.langBtn,
       this.pauseBtn,
-      saveBtn,
-      rematchBtn,
+      this.saveBtn,
+      this.rematchBtn,
     );
     settingsWrap.append(this.settingsBtn, this.settingsPopover);
 
@@ -245,7 +276,7 @@ export class QuickTuneDock {
     this.toggleBtn.type = 'button';
     this.toggleBtn.className = 'quick-dock-btn dock-collapse-btn';
     this.toggleBtn.textContent = '▼';
-    this.toggleBtn.setAttribute('aria-label', 'パネル開閉');
+    this.toggleBtn.setAttribute('aria-label', d.dockToggleAria);
     this.toggleBtn.addEventListener('click', () => {
       this.setSettingsOpen(false);
       this.callbacks.onToggleOpen(!this.openFlag);
@@ -318,17 +349,39 @@ export class QuickTuneDock {
     }
   }
 
+  setLocale(locale: Locale): void {
+    if (this.locale === locale) return;
+    this.locale = locale;
+    const d = getDict(this.locale);
+    this.root.setAttribute('aria-label', d.dockAriaLabel);
+    this.tabButtons.roster.textContent = d.tabRoster;
+    this.tabButtons.league.textContent = d.tabLeague;
+    this.tabButtons.arena.textContent = d.tabArena;
+    this.settingsBtn.textContent = d.dockBtnSettings;
+    this.langBtn.textContent = d.langToggleSetting;
+    this.saveBtn.textContent = d.dockSave;
+    this.rematchBtn.textContent = d.dockRematch;
+    this.toggleBtn.setAttribute('aria-label', d.dockToggleAria);
+    this.lastControlsSignature = '';
+    if (this.lastControlState) {
+      this.updateControls(this.lastControlState);
+    }
+    this.render(true);
+  }
+
   updateControls(state: DockControlState): void {
-    const sig = `${state.controlMode}|${state.simSpeed}|${state.quality}|${state.soundEnabled}|${state.stageId}|${state.sceneState}|${state.matchKind}`;
+    this.lastControlState = state;
+    const sig = `${this.locale}|${state.controlMode}|${state.simSpeed}|${state.quality}|${state.soundEnabled}|${state.stageId}|${state.sceneState}|${state.matchKind}`;
     if (sig === this.lastControlsSignature) {
       return;
     }
     this.lastControlsSignature = sig;
     this.lastMatchKind = state.matchKind;
     const isArena = state.matchKind === 'arena';
+    const d = getDict(this.locale);
 
     this.modeBtn.textContent =
-      state.controlMode === 'spectate' ? '観戦' : '手動';
+      state.controlMode === 'spectate' ? d.dockBtnSpectate : d.dockBtnManual;
     this.modeBtn.classList.toggle(
       'quick-dock-btn-active',
       state.controlMode === 'spectate',
@@ -338,13 +391,16 @@ export class QuickTuneDock {
     this.speedBtn.textContent = `${state.simSpeed}x`;
     this.speedBtn.classList.toggle('quick-dock-btn-active', state.simSpeed > 1);
 
-    this.stageBtn.textContent = `場: ${STAGE_PRESETS[state.stageId].shortLabel}`;
+    this.stageBtn.textContent = `${d.dockStagePrefix}${getStageShortLabel(this.locale, state.stageId)}`;
     this.qualityBtn.textContent =
-      state.quality === 'high' ? '画質: 高' : '画質: 低';
-    this.soundBtn.textContent = state.soundEnabled ? '音: ON' : '音: OFF';
+      state.quality === 'high' ? d.dockQualityHigh : d.dockQualityLow;
+    this.soundBtn.textContent = state.soundEnabled
+      ? d.dockSoundOn
+      : d.dockSoundOff;
     this.soundBtn.classList.toggle('quick-dock-btn-active', state.soundEnabled);
+    this.langBtn.textContent = d.langToggleSetting;
     this.pauseBtn.textContent =
-      state.sceneState === 'paused' ? '再開' : '一時停止';
+      state.sceneState === 'paused' ? d.dockResume : d.dockPause;
     this.pauseBtn.disabled =
       state.sceneState !== 'playing' && state.sceneState !== 'paused';
 
@@ -402,6 +458,8 @@ export class QuickTuneDock {
       this.activeTab === 'arena' ? this.callbacks.getArenaCard() : null;
 
     const sig = JSON.stringify({
+      locale: this.locale,
+      ad: this.supportsRewardedAd,
       tab: this.activeTab,
       mem: this.selectedMember,
       side: this.arenaBetSide,
@@ -461,6 +519,7 @@ export class QuickTuneDock {
   }
 
   private renderRosterTab(career: CareerState): void {
+    const d = getDict(this.locale);
     const member = this.getMember(career);
     const used = getUsedParamPoints(member);
     const remain = Math.max(0, member.pointsCap - used);
@@ -485,7 +544,7 @@ export class QuickTuneDock {
 
     const remainBadge = document.createElement('span');
     remainBadge.className = 'quick-dock-remain';
-    remainBadge.textContent = `残 ${remain}/${member.pointsCap}`;
+    remainBadge.textContent = `${d.remainPrefix}${remain}/${member.pointsCap}`;
 
     const capGroup = document.createElement('div');
     capGroup.className = 'quick-dock-pill-group';
@@ -495,13 +554,13 @@ export class QuickTuneDock {
       }),
       this.createBtn(
         costs.pointsCapCr === null
-          ? 'MAX'
+          ? d.capMaxLabel
           : `+${PROGRESSION_CONFIG.pointsCapStep}(${costs.pointsCapCr})`,
         costs.pointsCapCr !== null && career.credits >= costs.pointsCapCr,
         () => {
           if (this.callbacks.onBuyPointsCap(member.id)) {
             this.callbacks.onNotify(
-              `${member.name} 上限 +${PROGRESSION_CONFIG.pointsCapStep}`,
+              `${member.name}${d.toastCapUpSuffix}${PROGRESSION_CONFIG.pointsCapStep}`,
             );
             this.render(true);
           }
@@ -525,7 +584,7 @@ export class QuickTuneDock {
     });
     const axes: RadarAxis[] = PARAM_KEYS.map((key) => ({
       key,
-      label: SHORT_PARAM_LABELS[key],
+      label: getParamShortLabel(this.locale, key) ?? SHORT_PARAM_LABELS[key],
       value: member.params[key],
       min: PROGRESSION_CONFIG.minParamLevel,
       max: PROGRESSION_CONFIG.maxParamLevel,
@@ -535,6 +594,7 @@ export class QuickTuneDock {
 
     PARAM_KEYS.forEach((key, idx) => {
       const val = member.params[key];
+      const paramLabel = getParamShortLabel(this.locale, key);
       const node = document.createElement('div');
       node.className = `dock-hex-node dock-hex-node-${idx}`;
 
@@ -547,11 +607,14 @@ export class QuickTuneDock {
         val <= PROGRESSION_CONFIG.minParamLevel,
       );
       decBtn.classList.add('quick-param-step');
-      decBtn.setAttribute('aria-label', `${SHORT_PARAM_LABELS[key]}を下げる`);
+      decBtn.setAttribute(
+        'aria-label',
+        `${paramLabel}${d.paramLowerAriaSuffix}`,
+      );
 
       const valLabel = document.createElement('span');
       valLabel.className = 'dock-hex-val';
-      valLabel.textContent = `${SHORT_PARAM_LABELS[key]}${val}`;
+      valLabel.textContent = `${paramLabel}${val}`;
 
       const incBtn = this.createBtn(
         '+',
@@ -562,7 +625,10 @@ export class QuickTuneDock {
         remain <= 0 || val >= PROGRESSION_CONFIG.maxParamLevel,
       );
       incBtn.classList.add('quick-param-step');
-      incBtn.setAttribute('aria-label', `${SHORT_PARAM_LABELS[key]}を上げる`);
+      incBtn.setAttribute(
+        'aria-label',
+        `${paramLabel}${d.paramRaiseAriaSuffix}`,
+      );
 
       node.append(decBtn, valLabel, incBtn);
       hexStage.append(node);
@@ -573,9 +639,13 @@ export class QuickTuneDock {
     shotRow.className = 'quick-dock-shot-grid';
     for (const id of SHOT_PATTERN_IDS) {
       shotRow.append(
-        this.createBtn(SHORT_SHOT_LABELS[id], member.shotPattern === id, () => {
-          this.callbacks.onSelectShotPattern(member.id, id);
-        }),
+        this.createBtn(
+          getShotShortLabel(this.locale, id),
+          member.shotPattern === id,
+          () => {
+            this.callbacks.onSelectShotPattern(member.id, id);
+          },
+        ),
       );
     }
 
@@ -601,11 +671,11 @@ export class QuickTuneDock {
 
       const whenSel = document.createElement('select');
       whenSel.className = 'dock-select';
-      whenSel.setAttribute('aria-label', `作戦${i + 1}条件`);
+      whenSel.setAttribute('aria-label', `#${i + 1} ${d.promptCondAria}`);
       for (const cond of PROMPT_CONDITIONS) {
         const opt = document.createElement('option');
         opt.value = cond;
-        opt.textContent = PROMPT_CONDITION_SHORT_LABELS[cond];
+        opt.textContent = getPromptConditionLabel(this.locale, cond);
         if (cond === rule.when) opt.selected = true;
         whenSel.append(opt);
       }
@@ -617,11 +687,11 @@ export class QuickTuneDock {
 
       const actionSel = document.createElement('select');
       actionSel.className = 'dock-select';
-      actionSel.setAttribute('aria-label', `作戦${i + 1}行動`);
+      actionSel.setAttribute('aria-label', `#${i + 1} ${d.promptActAria}`);
       for (const act of PROMPT_ACTIONS) {
         const opt = document.createElement('option');
         opt.value = act;
-        opt.textContent = PROMPT_ACTION_SHORT_LABELS[act];
+        opt.textContent = getPromptActionLabel(this.locale, act);
         if (act === rule.action) opt.selected = true;
         actionSel.append(opt);
       }
@@ -641,11 +711,13 @@ export class QuickTuneDock {
     ) {
       promptCol.append(
         this.createBtn(
-          `+作戦枠2 (${costs.promptSlotCr}CR)`,
+          `${d.promptSlot2Prefix} (${costs.promptSlotCr}CR)`,
           false,
           () => {
             if (this.callbacks.onBuyPromptSlot(member.id)) {
-              this.callbacks.onNotify(`${member.name} 作戦枠2解放`);
+              this.callbacks.onNotify(
+                `${member.name}${d.toastSlot2UnlockedSuffix}`,
+              );
               this.render(true);
             }
           },
@@ -658,6 +730,7 @@ export class QuickTuneDock {
   }
 
   private renderLeagueTab(career: CareerState): void {
+    const d = getDict(this.locale);
     const league = getLeagueDefinition(career.leagueIndex);
     const pendingIdle = this.callbacks.getPendingIdleCredits();
 
@@ -666,22 +739,28 @@ export class QuickTuneDock {
 
     const rankEl = document.createElement('span');
     rankEl.className = 'dock-rank-badge';
-    rankEl.textContent = league.name;
+    rankEl.textContent = getLeagueLabel(
+      this.locale,
+      toLeagueRankKey(league.name),
+      league.name,
+    );
 
     const statEl = document.createElement('span');
     statEl.className = 'dock-mono-meta';
     statEl.textContent =
       league.index >= LEAGUES.length - 1
-        ? `${career.leagueWins}勝 | 連${career.currentWinStreak}`
-        : `${career.leagueWins}/${PROGRESSION_CONFIG.leagueWinsToPromote}勝 | 連${career.currentWinStreak}`;
+        ? `${career.leagueWins}${d.leagueWinUnit} | ${d.leagueStreakPrefix}${career.currentWinStreak}`
+        : `${career.leagueWins}/${PROGRESSION_CONFIG.leagueWinsToPromote}${d.leagueWinUnit} | ${d.leagueStreakPrefix}${career.currentWinStreak}`;
 
     const idleBtn = this.createBtn(
-      `放置+${pendingIdle.credits}`,
+      `${d.leagueIdlePrefix}${pendingIdle.credits}`,
       pendingIdle.credits > 0,
       () => {
         const claimed = this.callbacks.onClaimIdleCredits();
         if (claimed.credits > 0) {
-          this.callbacks.onNotify(`放置収益 +${claimed.credits}CR`);
+          this.callbacks.onNotify(
+            `${d.toastIdleClaimedPrefix}${claimed.credits}CR`,
+          );
         }
         this.render(true);
       },
@@ -693,17 +772,17 @@ export class QuickTuneDock {
     const actionGrid = document.createElement('div');
     actionGrid.className = 'dock-action-grid';
     actionGrid.append(
-      this.createBtn('観戦出撃', true, () => {
+      this.createBtn(d.leagueBtnSpectate, true, () => {
         this.callbacks.onStartLeagueMatch('spectate');
       }),
-      this.createBtn('手動出撃', false, () => {
+      this.createBtn(d.leagueBtnManual, false, () => {
         this.callbacks.onStartLeagueMatch('manual');
       }),
-      this.createBtn('1戦早送', false, () => {
+      this.createBtn(d.leagueBtnQuick, false, () => {
         this.lastQuickSummary = this.callbacks.onQuickMatch(1);
         this.render(true);
       }),
-      this.createBtn('10戦試算', false, () => {
+      this.createBtn(d.leagueBtnBench, false, () => {
         this.lastBenchmark = this.callbacks.onRunBenchmark(10);
         this.render(true);
       }),
@@ -717,12 +796,14 @@ export class QuickTuneDock {
       const parts: string[] = [];
       if (this.lastQuickSummary) {
         const s = this.lastQuickSummary;
-        parts.push(`早送 ${s.wins}/${s.matches} +${s.totalCreditsEarned}CR`);
+        parts.push(
+          `${d.leagueQuickLabel} ${s.wins}/${s.matches} +${s.totalCreditsEarned}CR`,
+        );
       }
       if (this.lastBenchmark) {
         const b = this.lastBenchmark;
         parts.push(
-          `10戦 ${Math.round(b.winRate * 100)}% (白${Math.round(b.avgWhiteRatio * 100)}/黒${Math.round(b.avgBlackRatio * 100)})`,
+          `${d.leagueBenchLabel} ${Math.round(b.winRate * 100)}% (${d.teamWhiteShort}${Math.round(b.avgWhiteRatio * 100)}/${d.teamBlackShort}${Math.round(b.avgBlackRatio * 100)})`,
         );
       }
       strip.textContent = parts.join(' | ');
@@ -751,11 +832,11 @@ export class QuickTuneDock {
 
       const rStage = document.createElement('span');
       rStage.className = 'dock-mono-meta';
-      rStage.textContent = STAGE_PRESETS[item.stageId].shortLabel;
+      rStage.textContent = getStageShortLabel(this.locale, item.stageId);
 
       const rEnemy = document.createElement('span');
       rEnemy.className = 'dock-mono-meta';
-      rEnemy.textContent = `敵${enemySum}`;
+      rEnemy.textContent = `${d.leagueEnemyPrefix}${enemySum}`;
 
       const rReward = document.createElement('span');
       rReward.className = 'dock-mono-meta';
@@ -765,7 +846,11 @@ export class QuickTuneDock {
       rStat.className = isCurrent
         ? 'dock-league-tag dock-league-tag-now'
         : 'dock-league-tag';
-      rStat.textContent = isCurrent ? 'NOW' : isUnlocked ? '済' : '--';
+      rStat.textContent = isCurrent
+        ? d.leagueTagNow
+        : isUnlocked
+          ? d.leagueTagDone
+          : '--';
 
       row.append(rRank, rStage, rEnemy, rReward, rStat);
       listWrap.append(row);
@@ -774,6 +859,7 @@ export class QuickTuneDock {
   }
 
   private renderArenaTab(career: CareerState): void {
+    const d = getDict(this.locale);
     const card = this.callbacks.getArenaCard();
     const hitRate =
       career.arenaMatches > 0
@@ -785,23 +871,29 @@ export class QuickTuneDock {
 
     const metaEl = document.createElement('span');
     metaEl.className = 'dock-mono-meta';
-    metaEl.textContent = `#${card.cardId} ${STAGE_PRESETS[card.stageId].shortLabel} | ${career.arenaWins}/${career.arenaMatches}(${hitRate}%)`;
+    metaEl.textContent = `#${card.cardId} ${getStageShortLabel(this.locale, card.stageId)} | ${career.arenaWins}/${career.arenaMatches}(${hitRate}%)`;
 
     const headBtns = document.createElement('div');
     headBtns.className = 'quick-dock-pill-group';
     if (career.credits < PROGRESSION_CONFIG.bailoutThresholdCr) {
+      const supplyLabel = this.supportsRewardedAd
+        ? `AD +${PROGRESSION_CONFIG.bailoutCredits}CR`
+        : `+${PROGRESSION_CONFIG.bailoutCredits}CR`;
       headBtns.append(
-        this.createBtn(`+${PROGRESSION_CONFIG.bailoutCredits}CR`, true, () => {
-          const added = this.callbacks.onClaimBailout();
-          if (added > 0) {
-            this.callbacks.onNotify(`補給 +${added}CR`);
-          }
-          this.render(true);
+        this.createBtn(supplyLabel, true, () => {
+          void Promise.resolve(this.callbacks.onClaimBailout()).then(
+            (added) => {
+              if (added > 0) {
+                this.callbacks.onNotify(`${d.toastBailoutPrefix}${added}CR`);
+              }
+              this.render(true);
+            },
+          );
         }),
       );
     }
     headBtns.append(
-      this.createBtn('次', false, () => {
+      this.createBtn(d.arenaBtnNext, false, () => {
         this.callbacks.onDrawArenaCard();
         this.render(true);
       }),
@@ -852,7 +944,7 @@ export class QuickTuneDock {
       const radar = new RadarChart({ size: 104, readonly: true });
       const axes: RadarAxis[] = PARAM_KEYS.map((key) => ({
         key,
-        label: SHORT_PARAM_LABELS[key],
+        label: getParamShortLabel(this.locale, key),
         value: Math.round(
           (profiles[0].params[key] + profiles[1].params[key]) / 2,
         ),
@@ -863,15 +955,25 @@ export class QuickTuneDock {
 
       const shotsEl = document.createElement('div');
       shotsEl.className = 'arena-shots-line';
-      shotsEl.textContent = `${SHORT_SHOT_LABELS[profiles[0].shotPattern]}/${SHORT_SHOT_LABELS[profiles[1].shotPattern]}`;
+      shotsEl.textContent = `${getShotShortLabel(this.locale, profiles[0].shotPattern)}/${getShotShortLabel(this.locale, profiles[1].shotPattern)}`;
 
       box.append(top, radar.element, shotsEl);
       return box;
     };
 
     vsGrid.append(
-      buildTeamBox('white', '白', card.whiteProfiles, card.whiteOdds),
-      buildTeamBox('black', '黒', card.blackProfiles, card.blackOdds),
+      buildTeamBox(
+        'white',
+        d.teamWhiteShort,
+        card.whiteProfiles,
+        card.whiteOdds,
+      ),
+      buildTeamBox(
+        'black',
+        d.teamBlackShort,
+        card.blackProfiles,
+        card.blackOdds,
+      ),
     );
 
     const safeBet = Math.min(career.credits, Math.max(10, this.arenaBetAmount));
@@ -908,9 +1010,12 @@ export class QuickTuneDock {
       ),
     );
 
-    const sideText = this.arenaBetSide === 'white' ? '白' : '黒';
+    const sideText =
+      this.arenaBetSide === 'white' ? d.teamWhiteShort : d.teamBlackShort;
     const startBtn = this.createBtn(
-      career.credits > 0 ? `${sideText} ${safeBet}→${estPayout}` : '資金不足',
+      career.credits > 0
+        ? `${sideText} ${safeBet}→${estPayout}`
+        : d.arenaNoFunds,
       true,
       () => {
         this.callbacks.onStartArenaBet(card, this.arenaBetSide, safeBet);

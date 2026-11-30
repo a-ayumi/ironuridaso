@@ -30,6 +30,7 @@ function listFilesFallback(dir, results = []) {
     '.git',
     'node_modules',
     'dist',
+    'dist-release',
     '.tmp',
     'coverage',
   ]);

@@ -19,6 +19,8 @@
 | E | 最適化・バランス調整と仕上がり公開（迷路延長・盤面キャッシュ・TPS演出・迷路コンパス・作戦クイック切替・公開） | 済み | Vitest 23/23・`maze` 7.77s 決着・全ゲート＆6画面目視合格・`gh-pages` 公開 |
 | F | やりこみ・初期へぼAI・パラメータ六角形一本化・白黒モダンUI刷新（縛り＆CR賭け・AI観戦オッズ賭場・`+/-`付き六角形・HUD設定集約） | 済み | SaveSchema v6・Vitest 24/24・全ゲート＆6画面目視合格・`gh-pages` 更新 |
 | G | 縛り削除・スマホ優先メイン統合パネル・説明撤廃＆ミニマル白黒UI刷新（モーダル廃止・下部固定シート＆カメラ自動フィット・SaveSchema v7） | 済み | Vitest 24/24・全ゲート＆スマホ4+PC2=6画面目視合格・`gh-pages` 更新 |
+| H | Step 1：多プラットフォーム収益化・出荷基盤（`src/platform/` SDK 抽象化・ポーズ/ミュート制御・4ターゲットビルド＆提出 ZIP 自動検査） | 済み | Vitest 35/35・全ゲート・4ターゲット（各 11 files / raw 約1.2MB / zip 618.4kB）検査合格 |
+| H2 | Step 2：軽量日英 i18n（`src/i18n/`）＋ ポータル版限定広告導線（CR 2倍リワード・CR 補給・次戦ミッドゲーム） | 済み | Vitest 39/39・全ゲート・4ターゲット ZIP・英語スマホ/PC目視＆モック広告2倍受取確認合格 |
 
 ## 公開状況
 - **公開 URL**: `https://a-ayumi.github.io/ironuridaso/`
@@ -41,8 +43,17 @@
 - （2026-11-26）Stage E 完了：迷路レースを点対称二重迷路へ延長＋BFS距離マップ化（AI 決着 3.23s → 7.77s）、盤面統計 1 パスキャッシュ・AI/描画 GC 削減・ラベル重複統一、手動 TPS 命中クロスヘア＆被弾モノクロビネット＆復帰秒数表示、迷路 TPS 用ゴール方向コンパス、クイック調整ドックの作戦プロンプト ON/OFF クイック切替を実装
 - （2026-11-27）Stage F 完了：16 項目あった能力・ギア・知性を「塗り・狙い・足・節約・判断・連携」の六角形 6 軸（各 0〜10・`CR` 一本化）へ統合し、ドラッグ伸縮＋`+/-` ボタン併設。初期 AI（0〜1pt）を狙いブレ・迷い・潜伏不可・ガス欠・近視塗りのへぼスタートへ再設計。やりこみ要素としてリーグ縛り契約（`cap_half` / `ink_heavy` / `enemy_boost`）＆追加 CR ベット、6 試合サンプルオッズ付き `AI賭場`（観戦＋即決着＋破産救済）、設定ポップオーバー集約＆白黒モダン UI・SaveSchema v6 を実装・検証完了
 - （2026-11-27）Stage G 完了：縛り要素とフルスクリーンモーダル（`managerPanel.ts`）を廃止し、スマホ縦画面（390x844）主軸のボトムシート／PC 右ドックへ統合。`育成` タブは中央六角形の周囲 6 頂点へ `[- ラベル値 +]` チップを直接配置して別枠パラメータリスト＆プリセット行を削減し、トップバーもスマホ 1 行化（重複バッジ削除・ステージ切替を設定内へ格納）。SaveSchema v7 を実装・検証完了
+- （2026-11-28）多プラットフォーム収益化・出荷基盤方針：他ゲームへ流用可能な独立構造（`src/platform/`, `tools/release/`）で `standalone` / `itch` / `crazygames` / `poki` の 4 ターゲットを一括構築する。`verify:security` のソース完全オフライン規約を守るため、SDK `<script>` URL はポータル向けビルド時のみ Vite で注入し、まず Step 1（基盤・ビルド・ZIP 検査）を完遂・検証してから Step 2（日英化・広告導線 UI）へ進む
 
 ## 測った数
+- （2026-11-28 / Stage H Step 2）`verify:fast`: `verify:security` 公開対象 65 件（テキスト 59 件）・違反 0 / `typecheck` 0 エラー / `lint` Biome 45 ファイル 0 エラー・0 警告 / `depcruise` 31 モジュール・76 依存・違反 0 / `vitest` **39/39 通過**（`tests/i18n.test.ts` 4件＋`tests/platform.test.ts` 8件＋`tests/sim.test.ts` 27件）
+- （2026-11-28 / Stage H Step 2）`graph:build`: 29 TSモジュール / 7 管理ドキュメント / 103 エッジ / 循環依存 0 / リンク切れ 0 / 本番ビルド `index.js` `175.51 kB`, `index.css` `26.84 kB`
+- （2026-11-28 / Stage H Step 2）`release:all`: 4 ターゲット（`standalone` / `itch` / `crazygames` / `poki`）各 11 ファイル・raw `1223.6〜1223.7 kB`・ZIP `623.2〜623.3 kB`・検査通過
+- （2026-11-28 / Stage H Step 2）ローカル Playwright 英語＋モック広告検証: `?lang=en&platform=crazygames&mockads=1` でスマホ/PC 英語 UI 3 枚目視確認（はみ出し・重なりゼロ）、リザルト `AD 2x +30CR`→`150 -> 180 CR`・`2x Claimed` 無効化、`standalone` での広告ボタン非表示を確認
+- （2026-11-28 / Stage H Step 1）`verify:fast`: `verify:security` 公開対象 61 件（テキスト 55 件）・違反 0 / `typecheck` 0 エラー / `lint` Biome 41 ファイル 0 エラー・0 警告 / `depcruise` 28 モジュール・64 依存・違反 0 / `vitest` **35/35 通過**（`tests/platform.test.ts` 8件 ＋ `tests/sim.test.ts` 27件）
+- （2026-11-28 / Stage H Step 1）`graph:build`: 25 TSモジュール / 7 管理ドキュメント / 87 エッジ / 循環依存 0 / リンク切れ 0 / 本番ビルド `index.js` `159.10 kB`, `index.css` `26.56 kB`
+- （2026-11-28 / Stage H Step 1）`release:all`: 4 ターゲット（`standalone` / `itch` / `crazygames` / `poki`）すべて 11 ファイル・raw `1207.3〜1207.4 kB`・ZIP `618.4 kB`・ルート `index.html` / POSIX パス / SDK 注入検査通過
+- （2026-11-28 / Stage H Step 1）`verify:errors` & `verify:smoke` & `verify:save` & `verify:capture`: コンソール・WebGL エラー 0 件、5 ステージ到達率 100%、v7 保存復元一致、PC/スマホ画像確認済み
 - （2026-11-27 / Stage G スリム化後）`verify:fast`: `verify:security` 公開対象 45 件・違反 0 / `typecheck` 0 エラー / `lint` Biome 30 ファイル 0 エラー・0 警告 / `depcruise` 20 モジュール・50 依存・違反 0 / `vitest` **24/24 通過**
 - （2026-11-27 / Stage G スリム化後）`graph:build`: 18 TSモジュール / 7 管理ドキュメント / 70 エッジ / 循環依存 0 / リンク切れ 0 / 本番ビルド `index.js` `144.44 kB`, `index.css` `23.05 kB`
 - （2026-11-27 / Stage G スリム化後）`verify:errors` & `verify:smoke` & `verify:save` & `verify:capture`: エラー 0 件、D 初期 50%、v7 復元一致、スマホ 4 枚＋PC 2 枚（6 頂点チップ一体六角形＋スマホ 1 行トップバー）を直接目視確認（見切れ・重なりゼロ）
