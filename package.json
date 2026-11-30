@@ -27,7 +27,8 @@
     "release:itch": "node tools/release/pack-platform.cjs itch",
     "release:crazygames": "node tools/release/pack-platform.cjs crazygames",
     "release:poki": "node tools/release/pack-platform.cjs poki",
-    "release:all": "node tools/release/pack-platform.cjs all"
+    "release:all": "node tools/release/pack-platform.cjs all",
+    "release:store-kit": "node tools/release/generate-store-kit.cjs"
   },
   "dependencies": {
     "three": "^0.187.0",
