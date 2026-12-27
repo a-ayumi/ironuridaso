@@ -95,3 +95,11 @@ HTML 上で動作する Three.js + TypeScript + Vite 製ゲームプロジェク
 - **セーブ検証**: `saveSchema.ts`（version 7, キー `ironuridaso_save_v1`）が Zod `superRefine` で `stageId` 別盤面塗り配列長・ユニット座標上限に加え、`shotPattern`・`soundEnabled`・各メンバーの `pointsCap` 超過や `totalWins > totalMatches`・`arenaWins > arenaMatches` を厳格検査し、改ざん・旧版・破損データ読込時は安全に破棄・フォールバックする。
 - **多プラットフォーム収益化・出荷基盤**: `src/platform/` が `standalone` / `itch` / `crazygames` / `poki` を共通インターフェースで抽象化し、`gameplayStart/Stop` 交互保証・広告中ループ停止＆ `SoundEngine.setSuspendedByPlatform` 無音化・アドブロック耐性を提供する。`vite.config.ts` がポータル向けビルド時のみ公式 SDK タグを注入し、`tools/release/` が 20 MB 以下・相対パス・POSIX ZIP を自動検査する。
 - **日英 i18n ＆ポータル限定広告導線**: `src/i18n/` が `SaveSchema v7` を変えずに `ironuridaso_lang_v1` で日英切替を提供し、ポータル版（`supportsRewardedAd` / `supportsMidgameAd` 有効時）のみリザルト CR 2 倍リワード（`claimMatchRewardDouble` で 1 試合 1 回制限）・CR 不足補給リワード・次戦ミッドゲーム広告を表示・接続する。
+
+## 共通のノウハウ（hub から・2026-12-27）
+- ゲーム作りの共通のやり方は hub（a-ayumi/hub）の `resources/gamedev/kit/`（正本。README の 12 か条から）。クラウドで読むときは hub をつなぐ
+  - iPhone アプリにする: `08_iPhoneアプリにする.md`／素材・効果音・紹介動画・宣伝: `09_素材と音と宣伝.md`／つまずいたら: `07_失敗と学び.md`
+- 同じミスを 2 回したら `ai_core/knowledge/lessons.md`（失敗図鑑・ローカル専用）に 1 行足す。作業の最初に読む。公開してよく、ほかのゲームでも効くことは hub の kit `07_失敗と学び.md` に書き戻す
+- 同じやり方の再試行は 3 回まで。だめなら原因を調べ直すか別の方法へ。それでもだめなら、試したことと結果を書いて人に聞く
+- 大きめの変更は、作った会話とは別の会話（か `/code-review`）で見てもらう
+- 直してもらうときは技法の名前で頼む（「長すぎる関数を関数の抽出で分けて」など）。直す前に今の動きをテストで固定する
