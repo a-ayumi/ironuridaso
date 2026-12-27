@@ -97,9 +97,10 @@ HTML 上で動作する Three.js + TypeScript + Vite 製ゲームプロジェク
 - **日英 i18n ＆ポータル限定広告導線**: `src/i18n/` が `SaveSchema v7` を変えずに `ironuridaso_lang_v1` で日英切替を提供し、ポータル版（`supportsRewardedAd` / `supportsMidgameAd` 有効時）のみリザルト CR 2 倍リワード（`claimMatchRewardDouble` で 1 試合 1 回制限）・CR 不足補給リワード・次戦ミッドゲーム広告を表示・接続する。
 
 ## 共通のノウハウ（hub から・2026-12-27）
-- ゲーム作りの共通のやり方は hub（a-ayumi/hub）の `resources/gamedev/kit/`（正本。README の 12 か条から）。クラウドで読むときは hub をつなぐ
+- ゲーム作りの共通のやり方は hub（a-ayumi/hub）の `resources/gamedev/kit/`（正本。README の 13 か条から）。クラウドで読むときは hub をつなぐ
   - iPhone アプリにする: `08_iPhoneアプリにする.md`／素材・効果音・紹介動画・宣伝: `09_素材と音と宣伝.md`／つまずいたら: `07_失敗と学び.md`
 - 同じミスを 2 回したら `ai_core/knowledge/lessons.md`（失敗図鑑・ローカル専用）に 1 行足す。作業の最初に読む。公開してよく、ほかのゲームでも効くことは hub の kit `07_失敗と学び.md` に書き戻す
 - 同じやり方の再試行は 3 回まで。だめなら原因を調べ直すか別の方法へ。それでもだめなら、試したことと結果を書いて人に聞く
 - 大きめの変更は、作った会話とは別の会話（か `/code-review`）で見てもらう
 - 直してもらうときは技法の名前で頼む（「長すぎる関数を関数の抽出で分けて」など）。直す前に今の動きをテストで固定する
+- ブラウザ・アプリ・Mac の操作など、Claude Code でできることは全部 Claude Code でやる（やり方は hub の `resources/ai-tools/20261227_ClaudeCodeでできる操作は全部任せる（ブラウザ・アプリ・Mac）.md`）。**マージは自動**（確かめが通ったら AI が main に取り込む）
